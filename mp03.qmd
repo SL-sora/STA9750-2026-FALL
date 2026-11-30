@@ -1680,7 +1680,7 @@ map2_nyc <- girafe(
 
 Curious to find out more about the Bangali community across the states and the boroughs of NYC? Look no further, because we have the map to the answer!
 
-Few immigrant communities illustrate the modern transformation of New York City's neighborhood mosaic as vividly as Bangladeshi-Americans. According to the 2024 American Community Survey (ACS) 5-Year Estimates, **`r scales::comma(us_bgd_total)`** residents across the United States identify with Bangladeshi ancestry. Unlike more evenly dispersed diaspora groups, the Bangladeshi-American experience remains deeply anchored in the Northeast: **`r scales::comma(ny_metro_row$bangladeshi_pop)`** people—representing **`r round(ny_metro_row$pct_of_us_bgd, 2)`%** of all Bangladeshi-Americans nationwide—live within the New York–Newark–Jersey City metropolitan area, and **`r scales::comma(nyc_total_bgd_pop)`** reside inside New York City's five boroughs alone.
+Few immigrant communities illustrate the modern transformation of New York City's neighborhood mosaic as vividly as Bangladeshi-Americans. According to the 2024 American Community Survey (ACS) 5-Year Estimates, **`r scales::comma(us_bgd_total)`** residents across the United States identify with Bangladeshi ancestry. Unlike more evenly dispersed diaspora groups, the Bangladeshi-American experience remains deeply anchored in the Northeast: **`r scales::comma(ny_metro_row$bangladeshi_pop)`** people, representing **`r round(ny_metro_row$pct_of_us_bgd, 2)`%** of all Bangladeshi-Americans nationwide, live within the New York–Newark–Jersey City metropolitan area, and **`r scales::comma(nyc_total_bgd_pop)`** reside inside New York City's five boroughs alone.
 
 ```{r}
 #| label: display-map1-national
