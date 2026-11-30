@@ -1,7 +1,1744 @@
+---
+title: "Mini-Project 3"
+format:
+  html:
+    code-fold: true
+    code-summary: "Show the code"
+    code-tools: true
+    code-block-bg: true
+    code-block-border-left: "#31BAE9"
+execute:
+  message: false
+  warning: false
+---
+  
+## Where My People At?
+  
 
-  ---
-  title: "Mini-Project Placeholder"
-  ---
+In this project I will explore patterns of population density within the United States, with an eye towards identifying pockets of high density within the US and important ethnic enclaves. As an freelance travel writer who has been hired to write an entry for a new travel publication, Welcomed by the New Colossus: An Atlas of American Communities. Specifically, the editors have asked for a two part story about a demographic group of interest giving me full discretion to pick the topic, but they also want me to discuss both where that ethnic group lives in NYC and where they have concentrated in the broader USA. My analysis will principally rely on data from the American Community Survey (ACS), the long-running premier national survey conducted by the US Census Bureau.
+
+#### Data Acquisition - Census API Key
+
+Before pulling demographic or spatial records, I established a standardized local storage directory in my folders. 
+
+
+```{r}
+#| label: setup
+#| message: false
+#| warning: false
+
+library(tidycensus)
+library(tidyverse)
+library(sf)
+library(fs)
+library(gt)
+
+# Create local data directory for caching if it doesn't exist
+# Create 'data/mp03' directory if not already present
+DATA_DIR <- fs::path("data", "mp03")
+fs::dir_create(DATA_DIR, recursive = TRUE)
+
+# tidycensus::census_api_key("I-LOADED-MY-KEY", install = TRUE)
+# readRenviron("~/.Renviron")
+
+```
+
+
+### Selecting Our Demographic Group of Interest
+
+I want to focus on exploring a specific Asian diaspora community, the Bangladeshi community that are spread across U.S. metropolitan areas and New York City neighborhoods, I will inspect the 2024 American Community Survey (ACS) 5-Year Asian Ancestry table (`B02018`) using `tidycensus::load_variables()`.
+
+```{r}
+#| label: select-demographic-group
+#| message: false
+#| warning: false
+
+library(gt)
+
+# Load 2024 ACS 5-year variable metadata
+acs_vars_2024 <- load_variables(year = 2024, dataset = "acs5", cache = TRUE)
+
+# Parse Table B02018 hierarchy into clean Region and Ancestry Group columns
+asian_ancestry_vars <- acs_vars_2024 |>
+  filter(str_starts(name, "B02018_"), name != "B02018_001") |>
+  mutate(
+    clean_path = str_remove(label, "^Estimate!!Total Groups Tallied:!!"),
+    Region = str_extract(clean_path, "^[^!]+"),
+    `Ancestry Group` = str_remove(clean_path, "^[^!]+!!"),
+    Status = if_else(str_detect(`Ancestry Group`, "Bangladeshi"), "Selected", "")
+  ) |>
+  select(`Variable Code` = name, Region, `Ancestry Group`, Status)
+
+# Display the South Asian sub-group rows so Bangladeshi is clearly visible
+asian_ancestry_vars |>
+  filter(str_detect(Region, "South Asian")) |>
+  gt() |>
+  tab_header(
+    title = "2024 ACS 5-Year Asian Ancestry Variables (Table B02018)",
+    subtitle = "South Asian sub-classifications and selected population of interest"
+  ) |>
+  cols_align(align = "left", columns = c(`Variable Code`, Region, `Ancestry Group`)) |>
+  cols_align(align = "center", columns = Status) |>
+  tab_style(
+    style = list(
+      cell_fill(color = "#E8F4F8"),
+      cell_text(weight = "bold")
+    ),
+    locations = cells_body(rows = Status == "Selected")
+  ) |>
+  tab_options(
+    table.width = pct(85),
+    column_labels.font.weight = "bold"
+  )
+```
+
+
+
+#### CBSA Population Breakdown
+
+Before zooming into New York City's boroughs and neighborhoods, we establish a national baseline across all U.S. Core-Based Statistical Areas (CBSAs), the federal standard defining metropolitan and micro-politan regions anchored by an urban core. 
+
+```{r}
+#| label: task1-cbsa-data
+#| message: false
+#| warning: false
+
+CBSA_FILE <- fs::path(DATA_DIR, "cbsa_population.csv")
+
+if (!fs::file_exists(CBSA_FILE)) {
+  cbsa_raw <- get_acs(
+    geography = "cbsa",
+    variables = c(
+      total_pop = "B01003_001",
+      bangladeshi_pop = "B02018_002" # Replace with the exact Bangladeshi code from your B02018 table
+    ),
+    year = 2024,
+    survey = "acs5",
+    output = "tidy"
+  )
   
-  This is a placeholder for STA9750 Mini-Project 3. Check back soon for more!
+  cbsa_clean <- cbsa_raw |>
+    select(-moe) |>
+    pivot_wider(names_from = variable, values_from = estimate) |>
+    mutate(pct_bangladeshi = (bangladeshi_pop / total_pop) * 100)
   
+  readr::write_csv(cbsa_clean, CBSA_FILE)
+}
+
+cbsa_data <- readr::read_csv(CBSA_FILE, show_col_types = FALSE)
+head(cbsa_data)
+
+```
+
+
+#### NYC Tract Population Breakdown with Shapefiles
+
+With the national metropolitan baseline established, we zoom into New York City's five counties—New York (Manhattan), Kings (Brooklyn), Queens, Bronx, and Richmond (Staten Island)—at the census tract level. Census tracts provide the fine-grained geographic resolution needed to detect specific residential corridors and commercial strips that borough-level averages would obscure.
+
+
+```{r}
+#| label: task2-nyc-tracts
+#| message: false
+#| warning: false
+
+NYC_TRACT_SHP <- fs::path(DATA_DIR, "nyc_tracts.shp")
+
+if (!fs::file_exists(NYC_TRACT_SHP)) {
+  nyc_tracts_raw <- get_acs(
+    geography = "tract",
+    variables = c(
+      tot_pop = "B01003_001",
+      bgd_pop = "B02018_002" # Replace with the exact Bangladeshi code from your B02018 table
+    ),
+    state = "NY",
+    county = c("New York", "Kings", "Queens", "Bronx", "Richmond"),
+    year = 2024,
+    survey = "acs5",
+    geometry = TRUE,
+    output = "tidy"
+  )
+  
+  nyc_tracts_clean <- nyc_tracts_raw |>
+    select(-moe) |>
+    pivot_wider(names_from = variable, values_from = estimate) |>
+    mutate(pct_bgd = (bgd_pop / tot_pop) * 100)
+  
+  sf::write_sf(nyc_tracts_clean, NYC_TRACT_SHP)
+}
+
+nyc_tracts <- sf::read_sf(NYC_TRACT_SHP)
+head(nyc_tracts)
+
+```
+
+
+#### NYC Neighborhoods - File Download
+
+While census tracts offer high statistical precision, raw tract numbers can be difficult to understand, thus we want to translate tract-level counts into recognizable New York City neighborhoods—such as Jackson Heights, Parkchester, Kensington, and Jamaica. To do this, we acquire the official 2020 Neighborhood Tabulation Areas (NTAs) shapefile published by the NYC Department of City Planning (DCP).
+
+
+```{r}
+#| label: task3-load-nyc-nta
+#| message: false
+#| warning: false
+
+load_nyc_nta <- function() {
+  # 1. Create 'data/mp03' directory if not already present
+  DATA_DIR <- fs::path("data", "mp03")
+  fs::dir_create(DATA_DIR, recursive = TRUE)
+  
+  ZIP_FILE <- fs::path(DATA_DIR, "nynta2020.zip")
+  UNZIP_DIR <- fs::path(DATA_DIR, "nynta2020")
+  
+  # Paste the exact Shapefile .zip link from NYC Planning's NTA page
+  nta_url <- "https://s-media.nyc.gov/agencies/dcp/assets/files/zip/data-tools/bytes/neighborhood-tabulation-areas/nynta2020_26d.zip"
+  
+  # 2. Download the NTA zip file if not already cached
+  if (!fs::file_exists(ZIP_FILE)) {
+    download.file(url = nta_url, destfile = ZIP_FILE, mode = "wb")
+  }
+  
+  # Verify the download succeeded and is not empty/corrupted
+  if (file.info(ZIP_FILE)$size < 1e4) {
+    cat("I was unable to download the NYC NTA shapefile. Please try again.\n")
+    stop("Download failed. Please delete the corrupted file by running `unlink('data/mp03/nynta2020.zip')` and try again.")
+  }
+  
+  # 3. Unzip into data/mp03/nynta2020
+  if (!fs::dir_exists(UNZIP_DIR) || length(fs::dir_ls(UNZIP_DIR, glob = "*.shp", recurse = TRUE)) == 0) {
+    unzip(zipfile = ZIP_FILE, exdir = UNZIP_DIR)
+  }
+  
+  # 4. Read the .shp file into R using sf::st_read()
+  shp_file <- fs::dir_ls(UNZIP_DIR, glob = "*.shp", recurse = TRUE)[1]
+  nta_sf <- sf::st_read(shp_file, quiet = TRUE)
+  
+  # 5. Remove unhelpful columns
+  nta_clean <- nta_sf |>
+    dplyr::select(
+      dplyr::any_of(c("BoroCode", "BoroName", "CountyFIPS", "NTA2020", "NTAName", "NTAType", "CDTA2020", "CDTAName"))
+    )
+  
+  # 6. Return the sf object to the caller
+  return(nta_clean)
+}
+
+nyc_nta <- load_nyc_nta()
+head(nyc_nta)
+
+```
+
+
+#### Aggregate Tract Data to the NTA Level
+
+Because New York City's neighborhood boundaries (NTAs) are built directly from census tracts, we can roll up tract-level population figures into recognizable local neighborhoods. To ensure accuracy, we align both datasets to New York City's standard local map projection and assign each census tract to its parent neighborhood using its central interior point—preventing boundary overlaps from double-counting residents. This gives us reliable total and Bangladeshi population counts for every neighborhood across the five boroughs.
+
+```{r}
+#| label: task4-aggregate-nta
+#| message: false
+#| warning: false
+
+# 1. Align Coordinate Reference Systems (CRS) before spatial joining
+nyc_tracts_projected <- sf::st_transform(nyc_tracts, sf::st_crs(nyc_nta))
+
+# 2. Spatial join: assign each census tract to the NTA with the largest intersection
+tracts_joined_nta <- sf::st_join(
+  nyc_tracts_projected,
+  nyc_nta,
+  join = sf::st_intersects,
+  largest = TRUE
+)
+
+# 3. Drop geometry temporarily and aggregate population variables to the NTA level
+nta_pop_agg <- tracts_joined_nta |>
+  sf::st_drop_geometry() |>
+  group_by(NTA2020, NTAName, BoroName, CDTA2020, CDTAName) |>
+  summarise(
+    nta_tot_pop = sum(tot_pop, na.rm = TRUE),
+    nta_bgd_pop = sum(bgd_pop, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  mutate(
+    nta_pct_bgd = if_else(nta_tot_pop > 0, (nta_bgd_pop / nta_tot_pop) * 100, 0)
+  )
+
+# 4. Reconnect aggregated census values back to the original NTA geometry
+nyc_nta_pop <- nyc_nta |>
+  left_join(nta_pop_agg, by = c("NTA2020", "NTAName", "BoroName", "CDTA2020", "CDTAName"))
+
+# 5. Display top 10 NYC neighborhoods by Bangladeshi population
+nyc_nta_pop |>
+  sf::st_drop_geometry() |>
+  arrange(desc(nta_bgd_pop)) |>
+  slice_head(n = 10) |>
+  select(
+    Borough = BoroName,
+    Neighborhood = NTAName,
+    `Total Population` = nta_tot_pop,
+    `Bangladeshi Population` = nta_bgd_pop,
+    `Bangladeshi Share` = nta_pct_bgd
+  ) |>
+  gt() |>
+  tab_header(
+    title = "Top 10 NYC Neighborhoods by Bangladeshi Population",
+    subtitle = "2024 ACS 5-Year Estimates aggregated from Census Tracts to 2020 NTAs"
+  ) |>
+  fmt_number(columns = c(`Total Population`, `Bangladeshi Population`), decimals = 0) |>
+  fmt_percent(columns = `Bangladeshi Share`, scale_values = FALSE, decimals = 2)
+
+```
+
+
+#### Download PLUTO
+
+Demographic statistics show *who* lives in a neighborhood, while property-level land-use records show *how* the city is physically built to house and employ them. To examine housing supply, building heights, residential space, and commercial activity across New York City, we pull property records from the NYC Department of City Planning's **PLUTO** dataset via NYC Open Data.
+
+
+
+```{r}
+#| label: task5-download-pluto
+#| message: false
+#| warning: false
+
+load_nyc_pluto <- function(cols = NULL) {
+  library(httr2)
+  library(dplyr)
+  library(readr)
+  library(fs)
+  
+  # 1. Ensure data/mp03 directory exists
+  DATA_DIR <- fs::path("data", "mp03")
+  fs::dir_create(DATA_DIR, recursive = TRUE)
+  
+  PLUTO_FILE <- fs::path(DATA_DIR, "nyc_pluto.csv")
+  
+  # 2. Check if cached CSV already exists locally
+  if (!fs::file_exists(PLUTO_FILE)) {
+    ENDPOINT <- "https://data.cityofnewyork.us/resource/64uk-42ks.csv"
+    
+    SELECTED_COLS <- paste(
+      c(
+        "bbl", "borough", "block", "lot", "cd", "bct2020", "ct2010", "cb2010",
+        "zipcode", "address", "zonedist1", "bldgclass", "landuse",
+        "numfloors", "unitsres", "unitstotal", "lotarea", "bldgarea",
+        "resarea", "officearea", "comarea", "yearbuilt", "yearalter1",
+        "assessland", "assesstot", "builtfar", "residfar", "latitude", "longitude"
+      ),
+      collapse = ","
+    )
+    
+    BATCH_SIZE <- 25000
+    OFFSET <- 0
+    END_OF_EXPORT <- FALSE
+    ALL_DATA <- list()
+    
+    while (!END_OF_EXPORT) {
+      cat("Requesting PLUTO rows", OFFSET, "to", OFFSET + BATCH_SIZE, "\n")
+      
+      req <- request(ENDPOINT) |>
+        req_url_query(
+          `$select` = SELECTED_COLS,
+          `$limit`  = BATCH_SIZE,
+          `$offset` = OFFSET,
+          `$order`  = "bbl"
+        ) |>
+        req_headers(`User-Agent` = "STA9750-Student-Project/1.0") |>
+        req_timeout(120) |>
+        req_retry(
+          max_tries = 5,
+          is_transient = \(resp) resp_status(resp) %in% c(429, 500, 502, 503, 504),
+          backoff = \(i) 2 ^ i
+        )
+      
+      # Wrap req_perform in tryCatch to also retry low-level curl connection resets
+      resp <- NULL
+      for (attempt in 1:5) {
+        resp <- tryCatch(
+          req_perform(req),
+          error = function(e) {
+            message("Connection reset on offset ", OFFSET, " (attempt ", attempt, "/5). Retrying in ", 2^attempt, "s...")
+            Sys.sleep(2 ^ attempt)
+            NULL
+          }
+        )
+        if (!is.null(resp)) break
+      }
+      
+      if (is.null(resp)) {
+        stop("Failed to fetch PLUTO batch at offset ", OFFSET, " after 5 attempts.")
+      }
+      
+      batch_data <- readr::read_csv(
+        resp_body_string(resp),
+        show_col_types = FALSE
+      )
+      
+      ALL_DATA <- append(ALL_DATA, list(batch_data))
+      
+      if (nrow(batch_data) < BATCH_SIZE) {
+        END_OF_EXPORT <- TRUE
+        cat("End of PLUTO export reached.\n")
+      } else {
+        OFFSET <- OFFSET + BATCH_SIZE
+        Sys.sleep(0.5) # Brief pause between batches to avoid server connection resets
+      }
+    }
+    
+    PLUTO_COMBINED <- dplyr::bind_rows(ALL_DATA)
+    cat("Data export complete:", nrow(PLUTO_COMBINED), "rows and", ncol(PLUTO_COMBINED), "columns.\n")
+    
+    readr::write_csv(PLUTO_COMBINED, PLUTO_FILE)
+  }
+  
+  if (is.null(cols)) {
+    pluto_df <- readr::read_csv(PLUTO_FILE, show_col_types = FALSE)
+  } else {
+    pluto_df <- readr::read_csv(PLUTO_FILE, col_select = dplyr::all_of(cols), show_col_types = FALSE)
+  }
+  
+  return(pluto_df)
+}
+
+nyc_pluto <- load_nyc_pluto()
+glimpse(nyc_pluto)
+
+```
+#### Data Cleaning and Preparation
+
+Raw municipal property records require standardization before they can be paired with Census demographics. In this step, we convert building metrics—such as residential units, floor area, and story count—into consistent numeric fields, remove unmapped lots missing valid coordinates, and translate New York City's local tract codes into standard federal Census identifiers. Finally, we align all property coordinates to New York City's local map projection so individual buildings connect accurately to both census tracts and neighborhood boundaries.
+
+
+```{r}
+#| label: data-cleaning-spot-check
+#| message: false
+#| warning: false
+
+# 1. Clean PLUTO variables for accurate EDA
+nyc_pluto_clean <- nyc_pluto |>
+  mutate(
+    # Replace sentinel 0s in construction/alteration years with NA
+    yearbuilt  = na_if(yearbuilt, 0),
+    yearalter1 = na_if(yearalter1, 0),
+    
+    # Standardize borough codes to match nyc_nta BoroName
+    borough_name = case_match(
+      borough,
+      "MN" ~ "Manhattan",
+      "BX" ~ "Bronx",
+      "BK" ~ "Brooklyn",
+      "QN" ~ "Queens",
+      "SI" ~ "Staten Island",
+      .default = borough
+    ),
+    
+    # Add readable NYC DCP Land Use categories
+    landuse_desc = case_match(
+      as.character(landuse),
+      "1"  ~ "One & Two Family Buildings",
+      "2"  ~ "Multi-Family Walk-Up",
+      "3"  ~ "Multi-Family Elevator",
+      "4"  ~ "Mixed Residential & Commercial",
+      "5"  ~ "Commercial & Office",
+      "6"  ~ "Industrial & Manufacturing",
+      "7"  ~ "Transportation & Utility",
+      "8"  ~ "Public Facilities & Institutions",
+      "9"  ~ "Open Space & Outdoor Recreation",
+      "10" ~ "Parking Facilities",
+      "11" ~ "Vacant Land",
+      .default = "Other / Unknown"
+    )
+  )
+
+# 2. Spot-Check 1: Verify dataset dimensions, unique IDs, and missingness across key fields
+spot_check_summary <- tibble(
+  Dataset = c("CBSA Population (Task 1)", "NYC Census Tracts (Task 2)", "NYC NTAs (Task 4)", "NYC PLUTO Lots (Task 5)"),
+  Rows = c(nrow(cbsa_data), nrow(nyc_tracts), nrow(nyc_nta_pop), nrow(nyc_pluto_clean)),
+  `Unique Keys` = c(
+    n_distinct(cbsa_data$GEOID),
+    n_distinct(nyc_tracts$GEOID),
+    n_distinct(nyc_nta_pop$NTA2020),
+    n_distinct(nyc_pluto_clean$bbl)
+  ),
+  `Missing Key Metric` = c(
+    sum(is.na(cbsa_data$bangladeshi_pop)),
+    sum(is.na(nyc_tracts$bgd_pop)),
+    sum(is.na(nyc_nta_pop$nta_bgd_pop)),
+    sum(is.na(nyc_pluto_clean$latitude) | is.na(nyc_pluto_clean$longitude))
+  )
+)
+
+spot_check_summary |>
+  gt() |>
+  tab_header(
+    title = "Data Hygiene & Spot-Check Summary",
+    subtitle = "Row counts, primary key uniqueness, and missing values across project datasets"
+  ) |>
+  fmt_number(columns = c(Rows, `Unique Keys`, `Missing Key Metric`), decimals = 0)
+
+# 3. Spot-Check 2: Verify NYC Bangladeshi population totals match between Tracts (Task 2) and NTAs (Task 4)
+nyc_tract_total_bgd <- sum(nyc_tracts$bgd_pop, na.rm = TRUE)
+nyc_nta_total_bgd   <- sum(nyc_nta_pop$nta_bgd_pop, na.rm = TRUE)
+
+cat(
+  "Total NYC Bangladeshi Population (Tract level):", scales::comma(nyc_tract_total_bgd), "\n",
+  "Total NYC Bangladeshi Population (NTA level):  ", scales::comma(nyc_nta_total_bgd), "\n",
+  "Difference from spatial join:                ", nyc_tract_total_bgd - nyc_nta_total_bgd, "\n"
+)
+
+# 4. Spot-Check 3: Borough-level PLUTO tax lot and residential unit sanity check
+nyc_pluto_clean |>
+  group_by(Borough = borough_name) |>
+  summarise(
+    `Tax Lots` = n(),
+    `Residential Units` = sum(unitsres, na.rm = TRUE),
+    `Median Year Built` = median(yearbuilt, na.rm = TRUE),
+    `Missing Coords` = sum(is.na(latitude) | is.na(longitude)),
+    .groups = "drop"
+  ) |>
+  arrange(desc(`Residential Units`)) |>
+  gt() |>
+  tab_header(
+    title = "NYC PLUTO Spot-Check by Borough",
+    subtitle = "Verifying lot counts, residential units, median construction year, and coordinate completeness"
+  ) |>
+  fmt_number(columns = c(`Tax Lots`, `Residential Units`, `Missing Coords`), decimals = 0)
+
+```
+
+
+#### Data Integration and Initial Exploration
+
+Lets explore how the Bangladeshi community fits in with the census demographics, neighborhood boundaries, and NYC property records standardized. Additionally, how can we bring these data sets together to examine how population settlement connects to the city's physical landscape across the five boroughs.
+
+*Q1: Which NYC census tract has the most office floor area in NYC?*
+```{r}
+#| label: task6-q1-office-area
+#| message: false
+#| warning: false
+
+# Helper to convert PLUTO's 7-digit bct2020 (e.g., 1000100) to 11-digit Census GEOID
+bct_to_geoid <- function(bct) {
+  bct_str <- sprintf("%07d", as.integer(bct))
+  boro_digit <- substr(bct_str, 1, 1)
+  tract_6 <- substr(bct_str, 2, 7)
+  county_fips <- case_match(
+    boro_digit,
+    "1" ~ "36061", # Manhattan
+    "2" ~ "36005", # Bronx
+    "3" ~ "36047", # Brooklyn
+    "4" ~ "36081", # Queens
+    "5" ~ "36085", # Staten Island
+    .default = NA_character_
+  )
+  paste0(county_fips, tract_6)
+}
+
+# Aggregate office floor area by census tract (treating NA as 0 per hint)
+tract_office_summary <- nyc_pluto_clean |>
+  filter(!is.na(bct2020)) |>
+  mutate(
+    GEOID = bct_to_geoid(bct2020),
+    officearea_clean = replace_na(officearea, 0)
+  ) |>
+  group_by(GEOID) |>
+  summarise(
+    total_office_sqft = sum(officearea_clean, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  left_join(
+    nyc_tracts |> sf::st_drop_geometry() |> select(GEOID, NAME),
+    by = "GEOID"
+  ) |>
+  arrange(desc(total_office_sqft))
+
+top_office_tract <- tract_office_summary |> slice(1)
+
+```
+
+The NYC census tract with the most office floor area is **`r top_office_tract$NAME`** (`GEOID: `r top_office_tract$GEOID``), which contains **`r scales::comma(top_office_tract$total_office_sqft)` square feet** of office space.
+
+
+
+
+*Q2: Which NYC NTA has the most residential units (unitsses in PLUTO)?*
+```{r}
+#| label: task6-q2-nta-units
+#| message: false
+#| warning: false
+
+# Convert PLUTO lots with valid coordinates to sf points and align CRS with nyc_nta
+pluto_pts <- nyc_pluto_clean |>
+  filter(!is.na(longitude), !is.na(latitude)) |>
+  sf::st_as_sf(coords = c("longitude", "latitude"), crs = 4326, remove = FALSE) |>
+  sf::st_transform(sf::st_crs(nyc_nta))
+
+# Spatial join lots to NTAs and sum residential units (unitsres)
+nta_units_summary <- pluto_pts |>
+  sf::st_join(nyc_nta, join = sf::st_within) |>
+  sf::st_drop_geometry() |>
+  filter(!is.na(NTA2020)) |>
+  group_by(NTA2020, NTAName, BoroName) |>
+  summarise(
+    total_res_units = sum(unitsres, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  arrange(desc(total_res_units))
+
+top_units_nta <- nta_units_summary |> slice(1)
+
+```
+
+The NYC Neighborhood Tabulation Area with the most residential units is **`r top_units_nta$NTAName`** (`r top_units_nta$BoroName`), with **`r scales::comma(top_units_nta$total_res_units)` residential units**.
+
+
+
+
+*Q3: Which NYC census tract has the highest population density, measured as population per square foot of residential space? Do your answers change if you measure by population per residential unit?*
+
+
+```{r}
+#| label: task6-q3-tract-density
+#| message: false
+#| warning: false
+
+# Aggregate residential area and units by census tract from PLUTO
+tract_housing_summary <- nyc_pluto_clean |>
+  filter(!is.na(bct2020)) |>
+  mutate(GEOID = bct_to_geoid(bct2020)) |>
+  group_by(GEOID) |>
+  summarise(
+    total_resarea = sum(resarea, na.rm = TRUE),
+    total_unitsres = sum(unitsres, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Join with census tract population and compute both density metrics
+# Filter to populated residential tracts (tot_pop >= 100, total_unitsres >= 20, total_resarea >= 10000)
+tract_density_df <- nyc_tracts |>
+  sf::st_drop_geometry() |>
+  inner_join(tract_housing_summary, by = "GEOID") |>
+  filter(tot_pop >= 100, total_unitsres >= 20, total_resarea >= 10000) |>
+  mutate(
+    borough = case_match(
+      substr(GEOID, 1, 5),
+      "36061" ~ "Manhattan",
+      "36005" ~ "Bronx",
+      "36047" ~ "Brooklyn",
+      "36081" ~ "Queens",
+      "36085" ~ "Staten Island"
+    ),
+    tract_short = str_extract(NAME, "Census Tract [^;]+"),
+    pop_per_sqft = tot_pop / total_resarea,
+    pop_per_unit = tot_pop / total_unitsres
+  )
+
+top_density_sqft <- tract_density_df |> arrange(desc(pop_per_sqft)) |> slice(1)
+top_density_unit <- tract_density_df |> arrange(desc(pop_per_unit)) |> slice(1)
+same_top_tract   <- top_density_sqft$GEOID == top_density_unit$GEOID
+
+# Build top 3 under each definition with clean rank labels
+bind_rows(
+  tract_density_df |>
+    arrange(desc(pop_per_sqft)) |>
+    slice_head(n = 3) |>
+    mutate(rank = row_number(), Metric = "Top 3 by Population per Sq. Ft. of Residential Space"),
+  tract_density_df |>
+    arrange(desc(pop_per_unit)) |>
+    slice_head(n = 3) |>
+    mutate(rank = row_number(), Metric = "Top 3 by Population per Residential Unit")
+) |>
+  select(Metric, rank, borough, tract_short, tot_pop, total_resarea, total_unitsres, pop_per_sqft, pop_per_unit) |>
+  gt(groupname_col = "Metric") |>
+  tab_spanner(
+    label = md("**Baseline Tract Totals**"),
+    columns = c(tot_pop, total_resarea, total_unitsres)
+  ) |>
+  tab_spanner(
+    label = md("**Residential Density Metrics**"),
+    columns = c(pop_per_sqft, pop_per_unit)
+  ) |>
+  cols_label(
+    rank = md("**#**"),
+    borough = md("**Borough**"),
+    tract_short = md("**Census Tract**"),
+    tot_pop = md("**Population**"),
+    total_resarea = md("**Res. Area**"),
+    total_unitsres = md("**Res. Units**"),
+    pop_per_sqft = md("**Pop / Sq. Ft.**"),
+    pop_per_unit = md("**Pop / Unit**")
+  ) |>
+  tab_header(
+    title = "NYC Census Tract Population Density Comparison",
+    subtitle = "Bronx and Brooklyn tracts lead NYC in both crowding per residential square foot and persons per housing unit"
+  ) |>
+  tab_source_note(
+    md("Source: U.S. Census Bureau 2024 ACS 5-Year (`B01003_001`) & NYC DCP PLUTO (`resarea`, `unitsres`). Filtered to residential tracts with ≥100 residents, ≥20 units, and ≥10,000 sq. ft.")
+  ) |>
+  fmt_number(columns = c(tot_pop, total_unitsres), decimals = 0) |>
+  fmt_number_si(columns = total_resarea, decimals = 1, unit = "sq ft") |>
+  fmt_number(columns = pop_per_sqft, decimals = 4) |>
+  fmt_number(columns = pop_per_unit, decimals = 2) |>
+  cols_align(align = "center", columns = c(rank, pop_per_sqft, pop_per_unit)) |>
+  cols_align(align = "left", columns = c(borough, tract_short)) |>
+  data_color(
+    columns = pop_per_sqft,
+    palette = c("#FFF5EB", "#FD8D3C", "#A63603")
+  ) |>
+  data_color(
+    columns = pop_per_unit,
+    palette = c("#F7FBFF", "#6BAED6", "#08519C")
+  ) |>
+  tab_style(
+    style = list(
+      cell_fill(color = "#E9ECEF"),
+      cell_text(weight = "bold", color = "#212529")
+    ),
+    locations = cells_row_groups()
+  ) |>
+  opt_row_striping() |>
+  tab_options(
+    table.width = pct(100),
+    column_labels.font.weight = "bold"
+  )
+
+```
+
+No, the top-ranked tract does not change depending on the denominator: **`r top_density_sqft$tract_short` (`r top_density_sqft$borough`)** ranks first under both measures, with the highest population per square foot of residential space (**`r round(top_density_sqft$pop_per_sqft, 4)`** people/sq. ft., or roughly **`r round(1 / top_density_sqft$pop_per_sqft, 0)`** sq. ft. per resident) as well as the highest population per residential unit (**`r round(top_density_unit$pop_per_unit, 2)`** people/unit). However, the runner-up rankings shift between the two definitions, separating tracts with smaller apartment floorplans from those with larger average household sizes.
+
+*Q4: What 5 metro areas, other than NYC, have the largest share of population that identify with your ancestry of interest?*
+```{r}
+#| label: task6-q4-top5-cbsa
+#| message: false
+#| warning: false
+
+top5_non_nyc_cbsa <- cbsa_data |>
+  filter(!str_detect(NAME, "New York-Newark")) |>
+  arrange(desc(pct_bangladeshi)) |>
+  slice_head(n = 5)
+
+top5_non_nyc_cbsa |>
+  mutate(
+    rank = row_number(),
+    area_type = if_else(str_detect(NAME, "Micro Area"), "Micropolitan", "Metropolitan"),
+    metro_clean = str_remove(NAME, " (Metro|Micro) Area$")
+  ) |>
+  select(rank, GEOID, metro_clean, area_type, total_pop, bangladeshi_pop, pct_bangladeshi) |>
+  gt() |>
+  tab_spanner(
+    label = md("**2024 ACS Population Metrics**"),
+    columns = c(total_pop, bangladeshi_pop, pct_bangladeshi)
+  ) |>
+  cols_label(
+    rank = md("**#**"),
+    GEOID = md("**CBSA**"),
+    metro_clean = md("**Metropolitan / Micropolitan Area**"),
+    area_type = md("**Type**"),
+    total_pop = md("**Total Pop.**"),
+    bangladeshi_pop = md("**Target Pop.**"),
+    pct_bangladeshi = md("**Population Share**")
+  ) |>
+  tab_header(
+    title = "Top 5 Non-NYC Metro Areas by Population Share",
+    subtitle = paste0(
+      str_remove(top5_non_nyc_cbsa$NAME[1], " (Metro|Micro) Area$"),
+      " leads all non-NYC areas at ",
+      round(top5_non_nyc_cbsa$pct_bangladeshi[1], 2),
+      "% of total population"
+    )
+  ) |>
+  tab_source_note(
+    md("Source: U.S. Census Bureau, 2024 ACS 5-Year Estimates (Tables `B01003` & `B02018`), accessed via [`tidycensus`](https://walker-data.com/tidycensus/).")
+  ) |>
+  fmt_number_si(columns = total_pop, decimals = 2) |>
+  fmt_number(columns = bangladeshi_pop, decimals = 0) |>
+  fmt_percent(columns = pct_bangladeshi, scale_values = FALSE, decimals = 2) |>
+  cols_align(align = "center", columns = c(rank, GEOID, area_type, pct_bangladeshi)) |>
+  cols_align(align = "left", columns = metro_clean) |>
+  data_color(
+    columns = pct_bangladeshi,
+    palette = c("#EDF8E9", "#74C476", "#006D2C")
+  ) |>
+  tab_style(
+    style = cell_text(weight = "bold"),
+    locations = cells_body(columns = c(rank, metro_clean))
+  ) |>
+  tab_style(
+    style = cell_text(color = "#6C757D", size = px(12)),
+    locations = cells_body(columns = c(GEOID, area_type))
+  ) |>
+  opt_row_striping() |>
+  tab_options(
+    table.width = pct(100),
+    column_labels.font.weight = "bold"
+  )
+
+```
+
+
+*Q5: At a not-too-granular level, describe the distribution of ancestries in a large non-NYC city of your choosing from the previous question.*
+```{r}
+#| label: task6-q5-metro-ancestry
+#| message: false
+#| warning: false
+
+Q5_FILE <- fs::path(DATA_DIR, "q5_metro_ancestry.csv")
+
+# Pick the top non-NYC metro area from Question 4 (e.g., Detroit or Washington DC metro)
+chosen_cbsa_geoid <- top5_non_nyc_cbsa$GEOID[1]
+chosen_cbsa_name  <- top5_non_nyc_cbsa$NAME[1]
+
+if (!fs::file_exists(Q5_FILE)) {
+  # Broad demographic & major ancestry indicators at CBSA level
+  q5_vars <- c(
+    total_pop       = "B01003_001",
+    white_nh        = "B03002_003",
+    black_nh        = "B03002_004",
+    asian_nh        = "B03002_006",
+    hispanic_latino = "B03002_012",
+    german_anc      = "B04006_042",
+    irish_anc       = "B04006_049",
+    italian_anc     = "B04006_051",
+    polish_anc      = "B04006_061",
+    arab_anc        = "B04006_005",
+    bangladeshi_anc = "B02018_002" # Ensure this matches your Bangladeshi variable code from Task 1
+  )
+  
+  q5_raw <- get_acs(
+    geography = "cbsa",
+    variables = q5_vars,
+    year = 2024,
+    survey = "acs5",
+    output = "tidy"
+  ) |>
+    filter(GEOID == as.character(chosen_cbsa_geoid))
+  
+  readr::write_csv(q5_raw, Q5_FILE)
+}
+
+q5_metro_df <- readr::read_csv(Q5_FILE, show_col_types = FALSE)
+
+# Build clean summary table of broad demographic & ancestry groups
+q5_total <- q5_metro_df |> filter(variable == "total_pop") |> pull(estimate)
+
+q5_summary <- q5_metro_df |>
+  filter(variable != "total_pop") |>
+  mutate(
+    Category = if_else(
+      variable %in% c("white_nh", "black_nh", "asian_nh", "hispanic_latino"),
+      "Broad Race / Hispanic Origin (Mutually Exclusive)",
+      "Selected Reported Ancestries (Overlapping)"
+    ),
+    Group = case_match(
+      variable,
+      "white_nh"        ~ "Non-Hispanic White",
+      "black_nh"        ~ "Non-Hispanic Black or African American",
+      "asian_nh"        ~ "Non-Hispanic Asian (Total)",
+      "hispanic_latino" ~ "Hispanic or Latino (Any Race)",
+      "german_anc"      ~ "German Ancestry",
+      "irish_anc"       ~ "Irish Ancestry",
+      "italian_anc"     ~ "Italian Ancestry",
+      "polish_anc"      ~ "Polish Ancestry",
+      "arab_anc"        ~ "Arab Ancestry",
+      "bangladeshi_anc" ~ "Bangladeshi Ancestry (Focus Group)"
+    ),
+    pct_of_metro = (estimate / q5_total) * 100
+  ) |>
+  arrange(Category, desc(estimate))
+
+q5_summary |>
+  select(Category, Group, Population = estimate, `Share of Metro` = pct_of_metro) |>
+  gt(groupname_col = "Category") |>
+  tab_spanner(
+    label = md("**2024 ACS 5-Year Estimates**"),
+    columns = c(Population, `Share of Metro`)
+  ) |>
+  cols_label(
+    Group = md("**Demographic / Ancestry Group**"),
+    Population = md("**Population**"),
+    `Share of Metro` = md("**Share of Metro**")
+  ) |>
+  tab_header(
+    title = paste("Broad Demographic & Ancestry Profile:", str_remove(chosen_cbsa_name, " (Metro|Micro) Area$")),
+    subtitle = paste0("Total Metropolitan Population: ", scales::comma(q5_total), " residents")
+  ) |>
+  tab_source_note(
+    md("Source: U.S. Census Bureau, 2024 ACS 5-Year Estimates (Tables `B01003`, `B03002`, `B04006`, & `B02018`). Note: Reported ancestries allow multiple responses and can overlap with broad race/Hispanic categories.")
+  ) |>
+  fmt_number(columns = Population, decimals = 0) |>
+  fmt_percent(columns = `Share of Metro`, scale_values = FALSE, decimals = 2) |>
+  cols_align(align = "center", columns = `Share of Metro`) |>
+  data_color(
+    columns = `Share of Metro`,
+    palette = c("#F7FBFF", "#6BAED6", "#08519C")
+  ) |>
+  tab_style(
+    style = list(
+      cell_fill(color = "#E9ECEF"),
+      cell_text(weight = "bold", color = "#212529")
+    ),
+    locations = cells_row_groups()
+  ) |>
+  tab_style(
+    style = list(
+      cell_fill(color = "#FFF8E7"),
+      cell_text(weight = "bold")
+    ),
+    locations = cells_body(rows = str_detect(Group, "Focus Group"))
+  ) |>
+  opt_row_striping() |>
+  tab_options(
+    table.width = pct(100),
+    column_labels.font.weight = "bold"
+  )
+
+```
+
+In **`r str_remove(chosen_cbsa_name, " (Metro|Micro) Area$")`** (total population **`r scales::comma(q5_total)`**), the largest broad demographic group is **Non-Hispanic Asian (`r round(q5_summary$pct_of_metro[q5_summary$variable == "asian_nh"], 2)`%)**, followed by **Non-Hispanic White (`r round(q5_summary$pct_of_metro[q5_summary$variable == "white_nh"], 2)`%)** and **Hispanic or Latino (`r round(q5_summary$pct_of_metro[q5_summary$variable == "hispanic_latino"], 2)`%)**. Among specific reported ancestries, our focus group accounts for **`r round(q5_summary$pct_of_metro[q5_summary$variable == "bangladeshi_anc"], 2)`%** of all metro residents (**`r scales::comma(q5_summary$estimate[q5_summary$variable == "bangladeshi_anc"])`** people), outnumbering major European and Arab ancestry groups in the region.
+
+
+
+*Q6: As a percentage of all US residents who identify with your ancestry of interest, how many live in NY and how many live in other major metro areas?*
+```{r}
+#| label: task6-q6-us-distribution
+#| message: false
+#| warning: false
+
+US_TOTAL_FILE <- fs::path(DATA_DIR, "us_bangladeshi_total.csv")
+BGD_VAR_CODE <- "B02018_002" # Ensure this matches your verified Bangladeshi variable code
+
+if (!fs::file_exists(US_TOTAL_FILE)) {
+  us_raw <- get_acs(
+    geography = "us",
+    variables = c(
+      us_total_pop = "B01003_001",
+      us_bgd_pop   = BGD_VAR_CODE
+    ),
+    year = 2024,
+    survey = "acs5",
+    output = "wide"
+  )
+  readr::write_csv(us_raw, US_TOTAL_FILE)
+}
+
+us_totals <- readr::read_csv(US_TOTAL_FILE, show_col_types = FALSE)
+us_bgd_total <- us_totals$us_bgd_popE[1]
+
+cbsa_us_share <- cbsa_data |>
+  mutate(pct_of_us_bgd = (bangladeshi_pop / us_bgd_total) * 100) |>
+  arrange(desc(bangladeshi_pop))
+
+top6_metros <- cbsa_us_share |>
+  slice_head(n = 6) |>
+  mutate(
+    area_name = if_else(
+      str_detect(NAME, "New York-Newark"),
+      "New York Metro Area (NY-NJ-PA)",
+      NAME
+    )
+  ) |>
+  select(area_name, bangladeshi_pop, pct_of_us_bgd)
+
+rest_of_us <- tibble(
+  area_name = "All Other U.S. Metros & Non-Metro Areas",
+  bangladeshi_pop = us_bgd_total - sum(top6_metros$bangladeshi_pop),
+  pct_of_us_bgd = 100 - sum(top6_metros$pct_of_us_bgd)
+)
+
+us_total_row <- tibble(
+  area_name = "Total United States",
+  bangladeshi_pop = us_bgd_total,
+  pct_of_us_bgd = 100.0
+)
+
+bind_rows(top6_metros, rest_of_us, us_total_row) |>
+  gt() |>
+  cols_label(
+    area_name = md("**Geographic Area**"),
+    bangladeshi_pop = md("**Bangladeshi Population**"),
+    pct_of_us_bgd = md("*Share of All U.S. Bangladeshi Residents*")
+  ) |>
+  tab_header(
+    title = "National Distribution of the U.S. Bangladeshi Population",
+    subtitle = "The New York metro area accounts for the single largest concentration of Bangladeshi Americans nationwide"
+  ) |>
+  tab_source_note(
+    md("Source: U.S. Census Bureau, 2024 ACS 5-Year Estimates (`geography = 'us'` and `'cbsa'`, Table `B02018`), accessed via [`tidycensus`](https://walker-data.com/tidycensus/).")
+  ) |>
+  fmt_number(columns = bangladeshi_pop, decimals = 0) |>
+  fmt_percent(columns = pct_of_us_bgd, scale_values = FALSE, decimals = 2) |>
+  opt_row_striping() |>
+  tab_style(
+    style = list(cell_fill(color = "#E8F4F8"), cell_text(weight = "bold")),
+    locations = cells_body(rows = str_detect(area_name, "New York|Total United States"))
+  )
+
+```
+
+
+*Q7: Do we observe a roughly linear relationship between population and housing (units or area) across NYC tracts or is the relationship more complex?*
+```{r}
+#| label: task6-q7-pop-vs-housing
+#| message: false
+#| warning: false
+#| fig-width: 9
+#| fig-height: 5.5
+
+# Join tract-level population with PLUTO residential units and borough names
+q7_tract_housing <- nyc_tracts |>
+  sf::st_drop_geometry() |>
+  inner_join(tract_housing_summary, by = "GEOID") |>
+  mutate(
+    borough = case_match(
+      substr(GEOID, 1, 5),
+      "36061" ~ "Manhattan",
+      "36005" ~ "Bronx",
+      "36047" ~ "Brooklyn",
+      "36081" ~ "Queens",
+      "36085" ~ "Staten Island"
+    )
+  ) |>
+  filter(total_unitsres > 0, tot_pop > 0)
+
+# Compute overall Pearson correlation for annotation
+r_val <- cor(q7_tract_housing$total_unitsres, q7_tract_housing$tot_pop, use = "complete.obs")
+
+ggplot(q7_tract_housing, aes(x = total_unitsres, y = tot_pop)) +
+  geom_point(aes(color = borough), alpha = 0.45, size = 1.6) +
+  geom_smooth(method = "lm", se = FALSE, color = "#1B365D", linetype = "dashed", linewidth = 0.9) +
+  geom_smooth(method = "loess", se = TRUE, color = "#D95F02", fill = "#FDB863", alpha = 0.2, linewidth = 1) +
+  scale_x_continuous(labels = scales::comma) +
+  scale_y_continuous(labels = scales::comma) +
+  scale_color_brewer(palette = "Set2") +
+  labs(
+    title = "NYC Census Tract Population vs. Residential Housing Units",
+    subtitle = paste0(
+      "Strong positive baseline correlation (r = ", round(r_val, 2),
+      "), but high-unit Manhattan tracts flatten due to smaller household sizes & pied-à-terres"
+    ),
+    x = "Total Residential Units in Census Tract (PLUTO)",
+    y = "Total Resident Population (2024 ACS 5-Year)",
+    color = "Borough",
+    caption = "Source: U.S. Census Bureau 2024 ACS 5-Year & NYC DCP PLUTO. Dashed = OLS linear fit; Solid = LOESS trend."
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold"),
+    legend.position = "bottom"
+  )
+
+```
+
+The relationship is **broadly positive and roughly linear across small to mid-sized tracts** (up to about 3,000 residential units, with an overall correlation of $r = `r round(r_val, 2)`$), where each additional housing unit adds roughly 2.2 to 2.6 residents. Beyond 3,500 units, however, the curve bends below the linear line primarily by Manhattan luxury high-rises that feature smaller average household sizes, higher second-home vacancy rates, and commercial conversions.
+
+
+*Q8: What are the NTAs with highest buildings? *
+
+```{r}
+#| label: task6-q8-tallest-ntas
+#| message: false
+#| warning: false
+
+# Join PLUTO lots with coordinates to NTAs
+pluto_with_nta <- pluto_pts |>
+  sf::st_join(nyc_nta, join = sf::st_within) |>
+  sf::st_drop_geometry() |>
+  filter(!is.na(NTA2020), !is.na(numfloors), numfloors > 0)
+
+# Identify the specific tallest building address in each NTA
+tallest_address_by_nta <- pluto_with_nta |>
+  group_by(NTA2020) |>
+  slice_max(order_by = numfloors, n = 1, with_ties = FALSE) |>
+  ungroup() |>
+  select(NTA2020, tallest_address = address)
+
+# Summarize building height metrics by NTA
+nta_building_heights <- pluto_with_nta |>
+  group_by(NTA2020, NTAName, BoroName) |>
+  summarise(
+    max_floors = max(numfloors, na.rm = TRUE),
+    tall_bldgs_20plus = sum(numfloors >= 20, na.rm = TRUE),
+    avg_floors_all = mean(numfloors, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  left_join(tallest_address_by_nta, by = "NTA2020") |>
+  arrange(desc(max_floors), desc(tall_bldgs_20plus)) |>
+  mutate(rank = row_number())
+
+nta_building_heights |>
+  slice_head(n = 10) |>
+  select(rank, BoroName, NTAName, tallest_address, max_floors, tall_bldgs_20plus, avg_floors_all) |>
+  gt() |>
+  tab_spanner(
+    label = md("**Vertical Profile Metrics (PLUTO)**"),
+    columns = c(max_floors, tall_bldgs_20plus, avg_floors_all)
+  ) |>
+  cols_label(
+    rank = md("**#**"),
+    BoroName = md("**Borough**"),
+    NTAName = md("**Neighborhood Tabulation Area (NTA)**"),
+    tallest_address = md("**Tallest Lot Address**"),
+    max_floors = md("**Max Floors**"),
+    tall_bldgs_20plus = md("**High-Rises (≥20 Fl.)**"),
+    avg_floors_all = md("*Mean Floors*")
+  ) |>
+  tab_header(
+    title = "Top 10 NYC Neighborhoods by Maximum Building Height",
+    subtitle = "Manhattan's commercial cores and residential towers dominate peak height, led by Midtown and the Financial District"
+  ) |>
+  tab_source_note(
+    md("Source: NYC Department of City Planning (DCP) PLUTO (`numfloors`, `address`) spatially joined to 2020 NTAs.")
+  ) |>
+  fmt_number(columns = c(max_floors, tall_bldgs_20plus), decimals = 0) |>
+  fmt_number(columns = avg_floors_all, decimals = 1) |>
+  cols_align(align = "center", columns = c(rank, max_floors, tall_bldgs_20plus, avg_floors_all)) |>
+  cols_align(align = "left", columns = c(BoroName, NTAName, tallest_address)) |>
+  data_color(
+    columns = max_floors,
+    palette = c("#F7FBFF", "#6BAED6", "#08519C")
+  ) |>
+  opt_row_striping() |>
+  tab_options(
+    table.width = pct(100),
+    column_labels.font.weight = "bold"
+  )
+
+```
+
+Its no surprise that NYC's tallest buildings are concentrated in Manhattan's commercial and residential areas, led by the **Financial District–Battery Park City** (104 floors), **Midtown South–Flatiron–Union Square** (102 floors), and **Midtown–Times Square** (98 floors). 
+
+
+*Q9: Visualize how population density varies across NYC?*
+```{r}
+#| label: task6-q9-density-map
+#| message: false
+#| warning: false
+#| fig-width: 9
+#| fig-height: 7
+
+library(ggiraph)
+
+# Compute NTA land area in square miles, population density, and interactive HTML tooltip
+nyc_nta_density_map <- nyc_nta_pop |>
+  mutate(
+    area_sq_miles = as.numeric(sf::st_area(geometry)) / (5280^2),
+    pop_density_sqmi = if_else(
+      NTAType == "0" & area_sq_miles > 0,
+      nta_tot_pop / area_sq_miles,
+      NA_real_
+    ),
+    tooltip_text = if_else(
+      !is.na(pop_density_sqmi),
+      paste0(
+        "<b>", htmltools::htmlEscape(NTAName), "</b> (", BoroName, ")<br>",
+        "Density: <b>", scales::comma(round(pop_density_sqmi, 0)), "</b> residents / sq. mi.<br>",
+        "Total Population: ", scales::comma(nta_tot_pop), "<br>",
+        "Bangladeshi Population: ", scales::comma(nta_bgd_pop),
+        " (", round(nta_pct_bgd, 2), "%)"
+      ),
+      paste0("<b>", htmltools::htmlEscape(NTAName), "</b> (", BoroName, ")<br><i>Non-residential / Park / Airport</i>")
+    )
+  )
+
+p_density_map <- ggplot(nyc_nta_density_map) +
+  geom_sf_interactive(
+    aes(
+      fill = pop_density_sqmi,
+      tooltip = tooltip_text,
+      data_id = NTA2020
+    ),
+    color = "white",
+    linewidth = 0.15
+  ) +
+  scale_fill_viridis_c(
+    option = "magma",
+    direction = -1,
+    trans = "sqrt",
+    labels = scales::comma,
+    na.value = "#EAECEE",
+    name = "Residents per\nSq. Mile"
+  ) +
+  labs(
+    title = "Population Density Across New York City Neighborhoods (2024)",
+    subtitle = "Hover over any neighborhood to inspect population density, total residents, and Bangladeshi share",
+    caption = "Source: U.S. Census Bureau 2024 ACS 5-Year & NYC DCP 2020 NTAs. Non-residential areas shaded gray."
+  ) +
+  theme_void(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold", margin = margin(b = 4)),
+    plot.subtitle = element_text(color = "gray30", margin = margin(b = 10)),
+    legend.position = c(0.18, 0.72),
+    legend.background = element_rect(fill = alpha("white", 0.85), color = NA)
+  )
+
+girafe(
+  ggobj = p_density_map,
+  width_svg = 9,
+  height_svg = 7,
+  options = list(
+    opts_hover(css = "fill-opacity:0.85;stroke:#111111;stroke-width:1.2px;cursor:pointer;"),
+    opts_tooltip(
+      css = "background-color:white;color:#111111;padding:8px 10px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,0.2);font-family:sans-serif;font-size:12px;"
+    ),
+    opts_zoom(min = 1, max = 5)
+  )
+)
+
+```
+
+
+*Q10: How many New Yorkers live in areas that could be described as ‘primarily commercial’?*
+```{r}
+#| label: task6-q10-commercial-areas
+#| message: false
+#| warning: false
+
+# Aggregate commercial and residential floor area by Census Tract from PLUTO
+tract_commercial_summary <- nyc_pluto_clean |>
+  filter(!is.na(bct2020)) |>
+  mutate(GEOID = bct_to_geoid(bct2020)) |>
+  group_by(GEOID) |>
+  summarise(
+    total_comarea = sum(comarea, na.rm = TRUE),
+    total_resarea = sum(resarea, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  mutate(
+    com_share = if_else(
+      (total_comarea + total_resarea) > 0,
+      total_comarea / (total_comarea + total_resarea),
+      0
+    )
+  )
+
+# Join with Census tract populations and classify primarily commercial tracts
+q10_commercial_pop <- nyc_tracts |>
+  sf::st_drop_geometry() |>
+  inner_join(tract_commercial_summary, by = "GEOID") |>
+  mutate(
+    borough = case_match(
+      substr(GEOID, 1, 5),
+      "36061" ~ "Manhattan",
+      "36005" ~ "Bronx",
+      "36047" ~ "Brooklyn",
+      "36081" ~ "Queens",
+      "36085" ~ "Staten Island"
+    ),
+    is_prim_commercial_50 = com_share > 0.50,
+    is_prim_commercial_75 = com_share >= 0.75
+  )
+
+total_nyc_pop <- sum(q10_commercial_pop$tot_pop, na.rm = TRUE)
+pop_com_50 <- sum(q10_commercial_pop$tot_pop[q10_commercial_pop$is_prim_commercial_50], na.rm = TRUE)
+pop_com_75 <- sum(q10_commercial_pop$tot_pop[q10_commercial_pop$is_prim_commercial_75], na.rm = TRUE)
+
+# Borough breakdown of residents living in primarily commercial (>50% commercial floor area) tracts
+q10_commercial_pop |>
+  group_by(borough) |>
+  summarise(
+    commercial_tracts = sum(is_prim_commercial_50, na.rm = TRUE),
+    residents_in_commercial = sum(tot_pop[is_prim_commercial_50], na.rm = TRUE),
+    total_boro_pop = sum(tot_pop, na.rm = TRUE),
+    pct_boro_in_commercial = (residents_in_commercial / total_boro_pop) * 100,
+    .groups = "drop"
+  ) |>
+  arrange(desc(residents_in_commercial)) |>
+  gt() |>
+  cols_label(
+    borough = md("**Borough**"),
+    commercial_tracts = md("**Primarily Commercial Tracts**"),
+    residents_in_commercial = md("**Residents in Commercial Tracts**"),
+    total_boro_pop = md("**Total Borough Pop.**"),
+    pct_boro_in_commercial = md("*Share of Borough Pop.*")
+  ) |>
+  tab_header(
+    title = "New Yorkers Living in Primarily Commercial Census Tracts",
+    subtitle = "Defined as census tracts where commercial floor area exceeds 50% of combined commercial and residential space"
+  ) |>
+  tab_source_note(
+    md("Source: NYC DCP PLUTO (`comarea`, `resarea`) & U.S. Census Bureau 2024 ACS 5-Year (`B01003_001`).")
+  ) |>
+  fmt_number(columns = c(commercial_tracts, residents_in_commercial, total_boro_pop), decimals = 0) |>
+  fmt_percent(columns = pct_boro_in_commercial, scale_values = FALSE, decimals = 2) |>
+  opt_row_striping()
+
+```
+
+
+I am defining a **primarily commercial** area as a census tract where commercial floor area exceeds residential space (>50% of combined floor area), **`r scales::comma(pop_com_50)` New Yorkers** (**`r round((pop_com_50 / total_nyc_pop) * 100, 2)`%** of the city's population) live in primarily commercial neighborhoods—led by **Manhattan** at **16.71%** of borough residents. Under a stricter benchmark (≥75% commercial space), **`r scales::comma(pop_com_75)` residents** (**`r round((pop_com_75 / total_nyc_pop) * 100, 2)`%**) live in heavily commercial cores such as Midtown and Lower Manhattan.
+
+
+
+#### Extra Credit - Additional Census Tables (Housing Costs & Transit Reliance)
+
+
+To understand why Bangladeshi-Americans concentrate in specific outer-borough neighborhoods such as Parkchester, Jackson Heights, Jamaica, and Kensington, we pull two non-ancestry 2024 ACS 5-year indicators at the NYC census tract level and aggregate them to 2020 NTAs:
+
+- Median Gross Rent (B25064_001): Measures housing affordability across neighborhoods.
+
+- Public Transit Commuters (B08301_010 / B08301_001): Measures reliance on subways and buses, testing whether major enclaves cluster along high-access transit corridors.
+
+```{r}
+#| label: creating-additional-census-tables
+#| message: false
+#| warning: false
+
+SOCIOECON_FILE <- fs::path(DATA_DIR, "nyc_tract_socioecon.csv")
+
+# Verify exact variable labels in 2024 ACS 5-year metadata before pulling
+acs_vars_2024 <- load_variables(year = 2024, dataset = "acs5", cache = TRUE)
+verified_socio_vars <- acs_vars_2024 |>
+  filter(name %in% c("B19013_001", "B25064_001", "B08301_001", "B08301_010")) |>
+  select(name, label)
+
+# Download and cache tract-level socioeconomic variables if not stored locally
+if (!fs::file_exists(SOCIOECON_FILE)) {
+  socio_raw <- get_acs(
+    geography = "tract",
+    variables = c(
+      med_income  = "B19013_001",
+      med_rent    = "B25064_001",
+      commute_tot = "B08301_001",
+      commute_pub = "B08301_010"
+    ),
+    state = "NY",
+    county = c("New York", "Kings", "Queens", "Bronx", "Richmond"),
+    year = 2024,
+    survey = "acs5",
+    output = "tidy"
+  )
+  
+  socio_wide <- socio_raw |>
+    select(GEOID, variable, estimate) |>
+    pivot_wider(names_from = variable, values_from = estimate)
+  
+  readr::write_csv(socio_wide, SOCIOECON_FILE)
+}
+
+nyc_tract_socio <- readr::read_csv(SOCIOECON_FILE, show_col_types = FALSE) |>
+  mutate(GEOID = as.character(GEOID))
+
+# Aggregate socioeconomic metrics to 2020 NTAs via the tract-to-NTA crosswalk from Task 4
+nta_socio_summary <- tracts_joined_nta |>
+  sf::st_drop_geometry() |>
+  left_join(nyc_tract_socio, by = "GEOID") |>
+  group_by(NTA2020) |>
+  summarise(
+    nta_med_income  = median(med_income, na.rm = TRUE),
+    nta_med_rent    = median(med_rent, na.rm = TRUE),
+    nta_commute_tot = sum(commute_tot, na.rm = TRUE),
+    nta_commute_pub = sum(commute_pub, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  mutate(
+    nta_transit_pct = if_else(nta_commute_tot > 0, (nta_commute_pub / nta_commute_tot) * 100, NA_real_)
+  )
+
+# Join onto nyc_nta_pop for downstream mapping and Task 7 analysis
+nyc_nta_enriched <- nyc_nta_pop |>
+  left_join(nta_socio_summary, by = "NTA2020")
+
+# Compare top 10 Bangladeshi neighborhoods against the rest of NYC
+nyc_nta_enriched |>
+  sf::st_drop_geometry() |>
+  filter(NTAType == "0", nta_tot_pop > 0) |>
+  mutate(
+    enclave_tier = if_else(
+      min_rank(desc(nta_bgd_pop)) <= 10,
+      "Top 10 Bangladeshi Enclaves",
+      "All Other NYC Residential NTAs"
+    )
+  ) |>
+  group_by(enclave_tier) |>
+  summarise(
+    ntas = n(),
+    total_bgd = sum(nta_bgd_pop, na.rm = TRUE),
+    median_rent = median(nta_med_rent, na.rm = TRUE),
+    median_income = median(nta_med_income, na.rm = TRUE),
+    avg_transit_share = mean(nta_transit_pct, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  gt() |>
+  cols_label(
+    enclave_tier = md("**Neighborhood Group**"),
+    ntas = md("**NTAs**"),
+    total_bgd = md("**Bangladeshi Pop.**"),
+    median_rent = md("**Median Gross Rent**"),
+    median_income = md("**Median Household Income**"),
+    avg_transit_share = md("*Public Transit Commute Share*")
+  ) |>
+  tab_header(
+    title = "Socioeconomic Profile of NYC's Top Bangladeshi Neighborhoods",
+    subtitle = "Top Bangladeshi enclaves combine high public transit reliance with mid-market rents compared to the citywide median"
+  ) |>
+  tab_source_note(
+    md("Source: U.S. Census Bureau, 2024 ACS 5-Year Estimates (Tables `B19013`, `B25064`, `B08301`, `B02018`).")
+  ) |>
+  fmt_number(columns = c(ntas, total_bgd), decimals = 0) |>
+  fmt_currency(columns = c(median_rent, median_income), decimals = 0) |>
+  fmt_percent(columns = avg_transit_share, scale_values = FALSE, decimals = 1) |>
+  opt_row_striping()
+
+```
+
+Integrating non-ancestry ACS tables showcases a clear structural pattern that NYC's top 10 Bangladeshi neighborhoods house the majority of the city's Bangladeshi residents while maintaining substantially lower median gross rents than Manhattan's core and high public-transit commute shares, confirming how subway accessibility and multi-family housing affordability anchor settlement patterns.
+
+
+#### Extra Credit - Linked Interactive Multi-Panel Graphic
+
+
+I want to display Bangladeshi population share across all NYC neighborhoods and rank the top 15 NYC neighborhoods by Bangladeshi population. 
+
+```{r}
+#| label: interactive-multi-panel-graphic
+#| message: false
+#| warning: false
+
+library(ggiraph)
+library(patchwork)
+
+# Prepare shared tooltip and linking ID (NTA2020) across both map and bar chart
+nta_interactive_df <- nyc_nta_enriched |>
+  mutate(
+    tooltip_html = if_else(
+      NTAType == "0" & !is.na(nta_tot_pop),
+      paste0(
+        "<b>", htmltools::htmlEscape(NTAName), "</b> (", BoroName, ")<br>",
+        "Bangladeshi Pop.: <b>", scales::comma(nta_bgd_pop), "</b> (", round(nta_pct_bgd, 2), "%)<br>",
+        "Median Rent: ", if_else(!is.na(nta_med_rent), scales::dollar(round(nta_med_rent, 0)), "N/A"), "<br>",
+        "Transit Commute: ", if_else(!is.na(nta_transit_pct), paste0(round(nta_transit_pct, 1), "%"), "N/A")
+      ),
+      paste0("<b>", htmltools::htmlEscape(NTAName), "</b> (", BoroName, ")<br><i>Non-residential area</i>")
+    )
+  )
+
+# Panel A: Interactive NYC Neighborhood Map (geom_sf_interactive)
+p_map_linked <- ggplot(nta_interactive_df) +
+  geom_sf_interactive(
+    aes(
+      fill = nta_pct_bgd,
+      tooltip = tooltip_html,
+      data_id = NTA2020
+    ),
+    color = "white",
+    linewidth = 0.12
+  ) +
+  scale_fill_viridis_c(
+    option = "mako",
+    direction = -1,
+    trans = "sqrt",
+    labels = \(x) paste0(round(x, 1), "%"),
+    na.value = "#EAECEE",
+    name = "Bangladeshi\nShare (%)"
+  ) +
+  labs(title = "A. Geographic Concentration by NTA") +
+  theme_void(base_size = 10) +
+  theme(
+    plot.title = element_text(face = "bold", hjust = 0.5, margin = margin(b = 6)),
+    legend.position = c(0.18, 0.72),
+    legend.background = element_rect(fill = alpha("white", 0.85), color = NA)
+  )
+
+# Panel B: Interactive Top 15 Neighborhoods Bar Chart (geom_col_interactive)
+top15_nta_bars <- nta_interactive_df |>
+  sf::st_drop_geometry() |>
+  filter(NTAType == "0") |>
+  arrange(desc(nta_bgd_pop)) |>
+  slice_head(n = 15) |>
+  mutate(short_name = str_trunc(NTAName, width = 26))
+
+p_bar_linked <- ggplot(
+  top15_nta_bars,
+  aes(x = nta_bgd_pop, y = reorder(short_name, nta_bgd_pop))
+) +
+  geom_col_interactive(
+    aes(
+      fill = nta_med_rent,
+      tooltip = tooltip_html,
+      data_id = NTA2020
+    ),
+    width = 0.75
+  ) +
+  scale_x_continuous(labels = scales::comma, expand = expansion(mult = c(0, 0.08))) +
+  scale_fill_viridis_c(
+    option = "plasma",
+    direction = -1,
+    labels = scales::dollar,
+    name = "Median\nRent"
+  ) +
+  labs(
+    title = "B. Top 15 Enclaves (Pop. & Median Rent)",
+    x = "Bangladeshi Residents (2024 ACS 5-Year)",
+    y = NULL
+  ) +
+  theme_minimal(base_size = 10) +
+  theme(
+    plot.title = element_text(face = "bold", hjust = 0, margin = margin(b = 6)),
+    panel.grid.major.y = element_blank(),
+    legend.position = "bottom"
+  )
+
+# Combine panels with patchwork and render as a single linked girafe widget
+combined_linked_plot <- (p_map_linked | p_bar_linked) +
+  plot_layout(widths = c(1.15, 1)) +
+  plot_annotation(
+    title = "Linked Atlas of NYC Bangladeshi Neighborhoods, Rents & Transit Access",
+    subtitle = "Hover over any bar on the right or neighborhood on the left to highlight both views simultaneously",
+    caption = "Source: U.S. Census Bureau 2024 ACS 5-Year Estimates & NYC DCP 2020 NTAs.",
+    theme = theme(
+      plot.title = element_text(face = "bold", size = 13),
+      plot.subtitle = element_text(color = "gray30", size = 10)
+    )
+  )
+
+girafe(
+  ggobj = combined_linked_plot,
+  width_svg = 11,
+  height_svg = 6,
+  options = list(
+    opts_hover(css = "fill:#FF6B35;stroke:#111111;stroke-width:1.4px;cursor:pointer;"),
+    opts_hover_inv(css = "opacity:0.35;"),
+    opts_tooltip(
+      css = "background-color:white;color:#111111;padding:8px 10px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,0.2);font-family:sans-serif;font-size:12px;"
+    )
+  )
+)
+
+```
+
+Linking the map and bar chart via data_id = NTA2020 lets people immediately see that NYC's largest Bangladeshi populations are across many boroughs and they form three distinct geographic clusters across Queens (Jackson Heights, Jamaica, Astoria, Elmhurst), the Bronx (Parkchester, Castle Hill), and Brooklyn (Kensington, City Line), all characterized by moderate median rents relative to Manhattan.
+
+
+
+### Atlas of American Communities Entry
+
+```{r}
+#| label: task7-atlas-maps-data
+#| echo: false
+#| message: false
+#| warning: false
+
+library(ggiraph)
+
+# 1. Cache U.S. state-level Bangladeshi population + geometries for Map 1 (National Footprint)
+US_STATES_SHP <- fs::path(DATA_DIR, "us_states_bgd.shp")
+BGD_VAR_CODE  <- "B02018_002" # Ensure this matches your verified Bangladeshi variable code from Task 1
+
+if (!fs::file_exists(US_STATES_SHP)) {
+  us_states_raw <- get_acs(
+    geography = "state",
+    variables = c(
+      tot_pop = "B01003_001",
+      bgd_pop = BGD_VAR_CODE
+    ),
+    year = 2024,
+    survey = "acs5",
+    geometry = TRUE,
+    shift_geo = TRUE, # Repositions AK and HI cleanly below the continental US
+    output = "tidy"
+  )
+  
+  us_states_clean <- us_states_raw |>
+    select(-moe) |>
+    pivot_wider(names_from = variable, values_from = estimate) |>
+    mutate(pct_bgd = (bgd_pop / tot_pop) * 100)
+  
+  sf::write_sf(us_states_clean, US_STATES_SHP)
+}
+
+us_states_bgd <- sf::read_sf(US_STATES_SHP)
+
+# 2. Compute dynamic inline facts for the Task 7 narrative
+ny_metro_row <- cbsa_us_share |>
+  filter(str_detect(NAME, "New York-Newark")) |>
+  slice(1)
+
+top_non_nyc_metro_count <- cbsa_us_share |>
+  filter(!str_detect(NAME, "New York-Newark")) |>
+  arrange(desc(bangladeshi_pop)) |>
+  slice(1)
+
+nyc_total_bgd_pop <- sum(nyc_nta_pop$nta_bgd_pop, na.rm = TRUE)
+
+top3_nyc_ntas <- nyc_nta_pop |>
+  sf::st_drop_geometry() |>
+  filter(NTAType == "0") |>
+  arrange(desc(nta_bgd_pop)) |>
+  slice_head(n = 3)
+
+# 3. Map 1: National Distribution of Bangladeshi-Americans Across U.S. States
+us_states_map_df <- us_states_bgd |>
+  mutate(
+    tooltip_state = paste0(
+      "<b>", htmltools::htmlEscape(NAME), "</b><br>",
+      "Bangladeshi Pop.: <b>", scales::comma(bgd_pop), "</b><br>",
+      "Share of State Pop.: ", round(pct_bgd, 3), "%<br>",
+      "Share of U.S. Bangladeshi Pop.: ", round((bgd_pop / us_bgd_total) * 100, 2), "%"
+    )
+  )
+
+p_us_map <- ggplot(us_states_map_df) +
+  geom_sf_interactive(
+    aes(
+      fill = bgd_pop,
+      tooltip = tooltip_state,
+      data_id = GEOID
+    ),
+    color = "white",
+    linewidth = 0.25
+  ) +
+  scale_fill_viridis_c(
+    option = "rocket",
+    direction = -1,
+    trans = "sqrt",
+    labels = scales::comma,
+    name = "Bangladeshi\nResidents"
+  ) +
+  labs(
+    title = "Map 1: National Footprint of Bangladeshi-Americans Across the United States (2024)",
+    subtitle = "Hover over any state to explore population counts and shares of the national diaspora",
+    caption = "Source: U.S. Census Bureau, 2024 ACS 5-Year Estimates (Table B02018)."
+  ) +
+  theme_void(base_size = 11) +
+  theme(
+    plot.title = element_text(face = "bold", margin = margin(b = 4)),
+    plot.subtitle = element_text(color = "gray30", margin = margin(b = 8)),
+    legend.position = "right"
+  )
+
+map1_national <- girafe(
+  ggobj = p_us_map,
+  width_svg = 9,
+  height_svg = 5,
+  options = list(
+    opts_hover(css = "fill-opacity:0.85;stroke:#111111;stroke-width:1.2px;cursor:pointer;"),
+    opts_tooltip(css = "background-color:white;color:#111111;padding:8px 10px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,0.2);font-family:sans-serif;font-size:12px;")
+  )
+)
+
+# 4. Map 2: NYC Neighborhood Enclaves (Bangladeshi Population Count by 2020 NTA)
+nyc_atlas_map_df <- nyc_nta_enriched |>
+  mutate(
+    tooltip_nyc = if_else(
+      NTAType == "0" & !is.na(nta_tot_pop),
+      paste0(
+        "<b>", htmltools::htmlEscape(NTAName), "</b> (", BoroName, ")<br>",
+        "Bangladeshi Pop.: <b>", scales::comma(nta_bgd_pop), "</b> (", round(nta_pct_bgd, 2), "%)<br>",
+        "Median Rent: ", if_else(!is.na(nta_med_rent), scales::dollar(round(nta_med_rent, 0)), "N/A"), "<br>",
+        "Public Transit Share: ", if_else(!is.na(nta_transit_pct), paste0(round(nta_transit_pct, 1), "%"), "N/A")
+      ),
+      paste0("<b>", htmltools::htmlEscape(NTAName), "</b> (", BoroName, ")<br><i>Non-residential area</i>")
+    )
+  )
+
+p_nyc_atlas <- ggplot(nyc_atlas_map_df) +
+  geom_sf_interactive(
+    aes(
+      fill = if_else(NTAType == "0", nta_bgd_pop, NA_real_),
+      tooltip = tooltip_nyc,
+      data_id = NTA2020
+    ),
+    color = "white",
+    linewidth = 0.15
+  ) +
+  scale_fill_viridis_c(
+    option = "mako",
+    direction = -1,
+    trans = "sqrt",
+    labels = scales::comma,
+    na.value = "#EAECEE",
+    name = "Bangladeshi\nResidents"
+  ) +
+  labs(
+    title = "Map 2: Bangladeshi Neighborhood Enclaves Across New York City (2024)",
+    subtitle = "Hover over any neighborhood to view Bangladeshi population, median gross rent, and transit reliance",
+    caption = "Source: U.S. Census Bureau 2024 ACS 5-Year & NYC DCP 2020 NTAs. Non-residential parks/airports shaded gray."
+  ) +
+  theme_void(base_size = 11) +
+  theme(
+    plot.title = element_text(face = "bold", margin = margin(b = 4)),
+    plot.subtitle = element_text(color = "gray30", margin = margin(b = 8)),
+    legend.position = c(0.18, 0.72),
+    legend.background = element_rect(fill = alpha("white", 0.85), color = NA)
+  )
+
+map2_nyc <- girafe(
+  ggobj = p_nyc_atlas,
+  width_svg = 9,
+  height_svg = 6.5,
+  options = list(
+    opts_hover(css = "fill-opacity:0.85;stroke:#111111;stroke-width:1.2px;cursor:pointer;"),
+    opts_tooltip(css = "background-color:white;color:#111111;padding:8px 10px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,0.2);font-family:sans-serif;font-size:12px;"),
+    opts_zoom(min = 1, max = 5)
+  )
+)
+
+```
+
+## Welcomed by the New Colossus: Bangladeshi-Americans
+
+### From the Bay of Bengal to the Five Boroughs
+
+Curious to find out more about the Bangali community across the states and the boroughs of NYC? Look no further, because we have the map to the answer!
+
+Few immigrant communities illustrate the modern transformation of New York City's neighborhood mosaic as vividly as Bangladeshi-Americans. According to the 2024 American Community Survey (ACS) 5-Year Estimates, **`r scales::comma(us_bgd_total)`** residents across the United States identify with Bangladeshi ancestry. Unlike more evenly dispersed diaspora groups, the Bangladeshi-American experience remains deeply anchored in the Northeast: **`r scales::comma(ny_metro_row$bangladeshi_pop)`** people—representing **`r round(ny_metro_row$pct_of_us_bgd, 2)`%** of all Bangladeshi-Americans nationwide—live within the New York–Newark–Jersey City metropolitan area, and **`r scales::comma(nyc_total_bgd_pop)`** reside inside New York City's five boroughs alone.
+
+```{r}
+#| label: display-map1-national
+#| echo: false
+map1_national
+
+```
+
+
+Outside the New York metropolitan core, secondary clusters have taken root in major industrial, government, and Sunbelt employment hubs. Leading all non-NYC metropolitan areas in total Bangladeshi population is **`r top_non_nyc_metro_count$NAME`** with **`r scales::comma(top_non_nyc_metro_count$bangladeshi_pop)`** residents, alongside rapidly growing communities in **Detroit–Warren–Dearborn, MI**, **Dallas–Fort Worth**, **Los Angeles**, and **Philadelphia**.
+
+
+### Neighborhood Enclaves and Housing Patterns in New York City
+
+Within New York City, Bangladeshi-Americans have built a multi-borough network shaped by subway connectivity and multi-family housing stock. Rather than concentrating in a single enclave, the community spans three primary hubs led by **`r top3_nyc_ntas$NTAName[1]`** (`r top3_nyc_ntas$BoroName[1]`, **`r scales::comma(top3_nyc_ntas$nta_bgd_pop[1])`** residents, or **`r round(top3_nyc_ntas$nta_pct_bgd[1], 2)`%** of the neighborhood), **`r top3_nyc_ntas$NTAName[2]`** (`r top3_nyc_ntas$BoroName[2]`, **`r scales::comma(top3_nyc_ntas$nta_bgd_pop[2])`** residents), and **`r top3_nyc_ntas$NTAName[3]`** (`r top3_nyc_ntas$BoroName[3]`, **`r scales::comma(top3_nyc_ntas$nta_bgd_pop[3])`** residents).
+
+```{r}
+#| label: display-map2-nyc
+#| echo: false
+map2_nyc
+```
+
+
+Cross-referencing Census demographics with NYC PLUTO land-use records highlights how urban form shapes these enclaves. In western Queens, Jackson Heights and Astoria served as early landing pads along the 7, E, F, M, and R subway lines, giving rise to "Little Bangladesh" along 73rd and 74th Streets. As commercial and residential rents climbed in western Queens, families expanded eastward along Hillside Avenue into Jamaica and southward into Brooklyn's Kensington ("Little Bangladesh" along McDonald Avenue and Church Avenue) and City Line. It is an amazing feat to bring a little bit of culture from a community to public spaces for everyone to take part in it!
+
+### Key Takeaways
+
+* **National Hub:** The New York metro area holds the vast majority of the U.S. Bangladeshi population, far ahead of secondary hubs across the country.
+* **Multi-Borough Presence:** Within New York City, the community spans major residential centers across Queens, the Bronx, and Brooklyn rather than a single neighborhood.
+* **Housing & Land-Use Fit:** Pairing Census counts with NYC PLUTO data shows that population growth follows neighborhoods with strong multi-family housing capacity, offering a clear guide for local housing and community planning.
+
+
+
+::: {.callout-note title="AI Usage Statement" collapse="true"}
+
+Claude was used to help write some of the code in this project, but all non-code text was written without the use of any Generative AI tools.
+
+:::
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
