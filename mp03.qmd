@@ -12,12 +12,12 @@ execute:
   warning: false
 ---
   
-## Where My People At?
+# Where My People At?
   
 
 In this project I will explore patterns of population density within the United States, with an eye towards identifying pockets of high density within the US and important ethnic enclaves. As an freelance travel writer who has been hired to write an entry for a new travel publication, Welcomed by the New Colossus: An Atlas of American Communities. Specifically, the editors have asked for a two part story about a demographic group of interest giving me full discretion to pick the topic, but they also want me to discuss both where that ethnic group lives in NYC and where they have concentrated in the broader USA. My analysis will principally rely on data from the American Community Survey (ACS), the long-running premier national survey conducted by the US Census Bureau.
 
-#### Data Acquisition - Census API Key
+## Data Acquisition - Census API Key
 
 Before pulling demographic or spatial records, I established a standardized local storage directory in my folders. 
 
@@ -44,7 +44,7 @@ fs::dir_create(DATA_DIR, recursive = TRUE)
 ```
 
 
-### Selecting Our Demographic Group of Interest
+## Selecting Our Demographic Group of Interest
 
 I want to focus on exploring a specific Asian diaspora community, the Bangladeshi community that are spread across U.S. metropolitan areas and New York City neighborhoods, I will inspect the 2024 American Community Survey (ACS) 5-Year Asian Ancestry table (`B02018`) using `tidycensus::load_variables()`.
 
@@ -94,7 +94,7 @@ asian_ancestry_vars |>
 
 
 
-#### CBSA Population Breakdown
+## CBSA Population Breakdown
 
 Before zooming into New York City's boroughs and neighborhoods, we establish a national baseline across all U.S. Core-Based Statistical Areas (CBSAs), the federal standard defining metropolitan and micro-politan regions anchored by an urban core. 
 
@@ -131,9 +131,9 @@ head(cbsa_data)
 ```
 
 
-#### NYC Tract Population Breakdown with Shapefiles
+## NYC Tract Population Breakdown with Shapefiles
 
-With the national metropolitan baseline established, we zoom into New York City's five counties—New York (Manhattan), Kings (Brooklyn), Queens, Bronx, and Richmond (Staten Island)—at the census tract level. Census tracts provide the fine-grained geographic resolution needed to detect specific residential corridors and commercial strips that borough-level averages would obscure.
+With the national metropolitan baseline established, we zoom into New York City's five counties, New York (Manhattan), Kings (Brooklyn), Queens, Bronx, and Richmond (Staten Island) at the census tract level. Census tracts provide the fine-grained geographic resolution needed to detect specific residential corridors and commercial strips that borough-level averages would obscure.
 
 
 ```{r}
@@ -172,9 +172,9 @@ head(nyc_tracts)
 ```
 
 
-#### NYC Neighborhoods - File Download
+## NYC Neighborhoods - File Download
 
-While census tracts offer high statistical precision, raw tract numbers can be difficult to understand, thus we want to translate tract-level counts into recognizable New York City neighborhoods—such as Jackson Heights, Parkchester, Kensington, and Jamaica. To do this, we acquire the official 2020 Neighborhood Tabulation Areas (NTAs) shapefile published by the NYC Department of City Planning (DCP).
+While census tracts offer high statistical precision, raw tract numbers can be difficult to understand, thus we want to translate tract-level counts into recognizable New York City neighborhoods, such as Jackson Heights, Parkchester, Kensington, and Jamaica. To do this, we acquire the official 2020 Neighborhood Tabulation Areas (NTAs) shapefile published by the NYC Department of City Planning (DCP).
 
 
 ```{r}
@@ -229,9 +229,9 @@ head(nyc_nta)
 ```
 
 
-#### Aggregate Tract Data to the NTA Level
+## Aggregate Tract Data to the NTA Level
 
-Because New York City's neighborhood boundaries (NTAs) are built directly from census tracts, we can roll up tract-level population figures into recognizable local neighborhoods. To ensure accuracy, we align both datasets to New York City's standard local map projection and assign each census tract to its parent neighborhood using its central interior point—preventing boundary overlaps from double-counting residents. This gives us reliable total and Bangladeshi population counts for every neighborhood across the five boroughs.
+Because New York City's neighborhood boundaries (NTAs) are built directly from census tracts, we can roll up tract-level population figures into recognizable local neighborhoods. To ensure accuracy, we align both datasets to New York City's standard local map projection and assign each census tract to its parent neighborhood using its central interior point, preventing boundary overlaps from double-counting residents. This gives us reliable total and Bangladeshi population counts for every neighborhood across the five boroughs.
 
 ```{r}
 #| label: task4-aggregate-nta
@@ -289,7 +289,7 @@ nyc_nta_pop |>
 ```
 
 
-#### Download PLUTO
+## Download PLUTO
 
 Demographic statistics show *who* lives in a neighborhood, while property-level land-use records show *how* the city is physically built to house and employ them. To examine housing supply, building heights, residential space, and commercial activity across New York City, we pull property records from the NYC Department of City Planning's **PLUTO** dataset via NYC Open Data.
 
@@ -403,9 +403,9 @@ nyc_pluto <- load_nyc_pluto()
 glimpse(nyc_pluto)
 
 ```
-#### Data Cleaning and Preparation
+## Data Cleaning and Preparation
 
-Raw municipal property records require standardization before they can be paired with Census demographics. In this step, we convert building metrics—such as residential units, floor area, and story count—into consistent numeric fields, remove unmapped lots missing valid coordinates, and translate New York City's local tract codes into standard federal Census identifiers. Finally, we align all property coordinates to New York City's local map projection so individual buildings connect accurately to both census tracts and neighborhood boundaries.
+Raw municipal property records require standardization before they can be paired with Census demographics. In this step, we convert building metrics, such as residential units, floor area, and story count into consistent numeric fields, remove unmapped lots missing valid coordinates, and translate New York City's local tract codes into standard federal Census identifiers. Finally, we align all property coordinates to New York City's local map projection so individual buildings connect accurately to both census tracts and neighborhood boundaries.
 
 
 ```{r}
@@ -506,7 +506,7 @@ nyc_pluto_clean |>
 ```
 
 
-#### Data Integration and Initial Exploration
+## Data Integration and Initial Exploration
 
 Lets explore how the Bangladeshi community fits in with the census demographics, neighborhood boundaries, and NYC property records standardized. Additionally, how can we bring these data sets together to examine how population settlement connects to the city's physical landscape across the five boroughs.
 
@@ -1268,7 +1268,7 @@ I am defining a **primarily commercial** area as a census tract where commercial
 
 
 
-#### Extra Credit - Additional Census Tables (Housing Costs & Transit Reliance)
+## Extra Credit - Additional Census Tables (Housing Costs & Transit Reliance)
 
 
 To understand why Bangladeshi-Americans concentrate in specific outer-borough neighborhoods such as Parkchester, Jackson Heights, Jamaica, and Kensington, we pull two non-ancestry 2024 ACS 5-year indicators at the NYC census tract level and aggregate them to 2020 NTAs:
@@ -1383,7 +1383,7 @@ nyc_nta_enriched |>
 Integrating non-ancestry ACS tables showcases a clear structural pattern that NYC's top 10 Bangladeshi neighborhoods house the majority of the city's Bangladeshi residents while maintaining substantially lower median gross rents than Manhattan's core and high public-transit commute shares, confirming how subway accessibility and multi-family housing affordability anchor settlement patterns.
 
 
-#### Extra Credit - Linked Interactive Multi-Panel Graphic
+## Extra Credit - Linked Interactive Multi-Panel Graphic
 
 
 I want to display Bangladeshi population share across all NYC neighborhoods and rank the top 15 NYC neighborhoods by Bangladeshi population. 
@@ -1509,7 +1509,7 @@ Linking the map and bar chart via data_id = NTA2020 lets people immediately see 
 
 
 
-### Atlas of American Communities Entry
+# Atlas of American Communities Entry
 
 ```{r}
 #| label: task7-atlas-maps-data
@@ -1704,7 +1704,7 @@ map2_nyc
 ```
 
 
-Cross-referencing Census demographics with NYC PLUTO land-use records highlights how urban form shapes these enclaves. In western Queens, Jackson Heights and Astoria served as early landing pads along the 7, E, F, M, and R subway lines, giving rise to "Little Bangladesh" along 73rd and 74th Streets. As commercial and residential rents climbed in western Queens, families expanded eastward along Hillside Avenue into Jamaica and southward into Brooklyn's Kensington ("Little Bangladesh" along McDonald Avenue and Church Avenue) and City Line. It is an amazing feat to bring a little bit of culture from a community to public spaces for everyone to take part in it!
+Looking deeper into the Census demographics with NYC PLUTO land-use records highlights how urban form shapes these enclaves. In western Queens, Jackson Heights and Astoria served as early landing pads along the 7, E, F, M, and R subway lines, giving rise to "Little Bangladesh" along 73rd and 74th Streets. As commercial and residential rents climbed in western Queens, families expanded eastward along Hillside Avenue into Jamaica and southward into Brooklyn's Kensington ("Little Bangladesh" along McDonald Avenue and Church Avenue) and City Line. It is an amazing feat to bring a little bit of culture from a community to public spaces for everyone to take part in it!
 
 ### Key Takeaways
 
