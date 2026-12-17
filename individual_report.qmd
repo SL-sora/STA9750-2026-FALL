@@ -1,0 +1,1051 @@
+---
+title: "Specific Question On Chronic Disease Prevalence And Insurance Coverage"
+author: "Shedekatul Apsora"
+format:
+  html:
+    toc: true
+    code-fold: true
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+---
+
+## Background and Motivation
+
+It is a well known fact that emergency room utilization varies in every facilities and regions due to several factors. In this project, we want to explore the factors that influence visits to the emergency department (ED) whether it is socioeconomic, geographic, or demographic reasons behind the differences. Through investigating the factors we are able to analyze and understand what these factors have to say about the nation's emergency visits trends.
+
+Our overarching question is "**What factors explain differences in emergency room utilization across the United States?**".
+
+In this report, I will research my specific question that will help support our overarching question by delving deeper into how populations, chronic illness portfolio, and insurance coverage influence ED visits. To carry out my question to find results, I will use the Census API, CDC PLACES-ZCTA dataset, and the HRSA-Area Health Resources Files. 
+
+*The CDC PLACES-ZCTA dataset helps in providing population health measures geographically across the U.S., while the HRSA-Area Health Resources Files, provides county level income, hospital ER visits, population, and age data to help us explore the relationship between income and ER use.*
+
+
+## Specific Question
+
+To research the overarching question from a different angle, my specific question is:
+
+**How did 2023 county ED visit rates vary by chronic disease prevalence and insurance coverage across the U.S.?**
+
+
+
+
+```{r}
+#| label: setup
+#| include: false
+
+# This chunk of code and the following are just for me to set up the datasets in my local machine
+
+pkgs <- c("tidyverse", "janitor", "data.table", "scales", "viridis",
+          "tidycensus", "tigris", "sf", "lwgeom", "ggiraph", "readxl")
+new <- setdiff(pkgs, rownames(installed.packages()))
+if (length(new)) install.packages(new)
+invisible(lapply(pkgs, library, character.only = TRUE))
+options(tigris_use_cache = TRUE)
+
+# I got a free key from https://api.census.gov/data/key_signup.html and I already set it up
+
+```
+
+```{r}
+#| label: load-paths
+#| include: false
+
+
+places_file <- "data/group_project/places_zcta.csv"
+base        <- "https://data.cdc.gov/resource/qnzd-25i4.csv"
+
+options(scipen = 999) 
+
+if (!file.exists(places_file)) {
+  page   <- 50000L
+  pages  <- list()
+  offset <- 0L
+  repeat {
+    url <- paste0(base, "?limit=",page,"&offset=", offset,
+                  "&$order=locationid,measureid")
+    chunk <- read_csv(url, col_types = cols(.default = col_character()), progress = FALSE)
+    if (nrow(chunk) == 0) break
+    pages[[length(pages) + 1]] <- chunk
+    cat("Downloaded", offset + nrow(chunk), "rows\n")
+    if (nrow(chunk) < page) break
+    offset <- offset + page
+  }
+  write_csv(bind_rows(pages), places_file)
+}
+
+# Automatically detects either AHRF.xlsx or AHRF.csv in data/group_project/
+ahrf_candidates <- c("data/group_project/AHRF.xlsx", "data/group_project/AHRF.csv")
+ahrf_file <- ahrf_candidates[file.exists(ahrf_candidates)][1]
+
+# Verify both files exist before proceeding
+getwd()
+stopifnot(file.exists(places_file), !is.na(ahrf_file), file.exists(ahrf_file))
+
+theme_pub <- function() {
+  theme_minimal(base_size = 13) +
+    theme(
+      plot.title          = element_text(face = "bold", size = 15),
+      plot.title.position = "plot",
+      plot.subtitle       = element_text(color = "grey30"),
+      plot.caption        = element_text(color = "grey40", size = 9, hjust = 0),
+      panel.grid.minor    = element_blank(),
+      legend.position     = "bottom"
+    )
+}
+
+```
+
+
+## Step 1. AHRF: county IDs, region, metro status, and 2023 (plus 2022) ED visits
+
+I started by loading the HRSA Area Health Resources File (AHRF) directly from Excel. All fields are imported as text first to preserve leading zeros in 5-digit county FIPS codes, ensuring accurate geographic matching across datasets later on.
+
+
+```{r}
+#| label: ahrf-load
+#| include: false
+# Read all columns as text so leading zeros in FIPS codes are preserved
+excel_sheets(ahrf_file)
+ahrf_raw <- read_excel(ahrf_file, sheet = 1, col_types = "text")
+dim(ahrf_raw)
+```
+
+Doing a scan of the AHRF file's column headers for emergency-related keywords to verify and pinpoint the exact fields tracking hospital emergency department (ED) visits:
+
+```{r}
+#| label: ahrf-find-ed
+nm <- names(ahrf_raw)
+nm[str_detect(nm, regex("emerg|ed_vis|_ed_", ignore_case = TRUE))]
+```
+
+In this chunk, I am extracting then validating, and finally formatting the core county-level metrics needed for analysis, including 2022 and 2023 population counts, total ED visits, Census region, and urban-rural classification (Metro, Micro, or Rural). Automated checks confirm each expected column exists and matches cleanly before summarizing county distribution and visit volumes.
+
+```{r}
+#| label: ahrf-pick
+pick_col <- function(pattern) {
+  hits <- grep(pattern, names(ahrf_raw), value = TRUE, ignore.case = TRUE)
+  if (length(hits) != 1) {
+    stop("Pattern '", pattern, "' matched ", length(hits), " columns: ",
+         paste(head(hits, 10), collapse = ", "))
+  }
+  hits
+}
+
+# Verify ED visit and population columns exist in AHRF
+ed_col_23  <- "stgh_ed_vists_23"
+ed_col_22  <- "stgh_ed_vists_22"
+pop_col_23 <- "popn_23"
+pop_col_22 <- "popn_22"
+stopifnot(all(c(ed_col_23, ed_col_22, pop_col_23, pop_col_22) %in% names(ahrf_raw)))
+
+ahrf <- ahrf_raw |>
+  transmute(
+    fips         = str_pad(.data[[pick_col("^fips_st_cnty")]], 5, pad = "0"),
+    state        = .data[[pick_col("^st_name_abbrev")]],
+    county       = .data[[pick_col("^cnty_name$")]],
+    region       = .data[[pick_col("^cens_regn_name")]],
+    cbsa         = parse_number(.data[[pick_col("^cbsa_ind")]]),
+    popn_23      = parse_number(.data[[pop_col_23]]),
+    popn_22      = parse_number(.data[[pop_col_22]]),
+    ed_visits    = parse_number(.data[[ed_col_23]]),
+    ed_visits_22 = parse_number(.data[[ed_col_22]])
+  ) |>
+  mutate(setting = case_when(
+    cbsa == 1 ~ "Metro",
+    cbsa == 2 ~ "Micro",
+    cbsa == 0 ~ "Rural (non-core)"
+  ))
+
+count(ahrf, setting)
+summary(ahrf$ed_visits)
+```
+
+
+## Step 2. PLACES: ZCTA To County
+
+Because CDC PLACES health metrics are reported at the ZIP-code level (ZCTA) while hospital emergency visits are tracked at the county level, we aggregate and weight the local health data up to the county level for a consistent comparison. 
+
+Starting by loading the CDC PLACES dataset, standardizing 5-digit ZIP codes, and running a quick geographic check across all U.S. ZIP prefixes (0 through 9) to confirm complete national coverage from the East Coast to the West Coast.
+
+```{r}
+#| label: places-load
+places <- fread(places_file, encoding = "UTF-8") |>
+  as_tibble() |>
+  rename_with(tolower) |>
+  clean_names() |>
+  mutate(
+    zcta           = str_pad(as.character(locationname), 5, pad = "0"),
+    data_value     = as.numeric(data_value),
+    totalpop18plus = as.numeric(totalpop18plus)
+  )
+
+cat("Rows:", comma(nrow(places)), "| ZCTAs:", comma(n_distinct(places$zcta)),
+    "| Measures:", n_distinct(places$measureid), "\n")
+
+# Coverage check across all 0-9 ZIP prefixes
+places |> distinct(zcta) |> count(first_digit = str_sub(zcta, 1, 1))
+if (max(places$zcta) < "95000") {
+  warning("PLACES file looks incomplete (no West Coast ZIPs). Re-download before trusting national results.")
+}
+```
+
+Then I am checking how frequently each health indicator appears across ZIP codes to identify any gaps or incomplete reporting before selecting metrics for our model.
+
+```{r}
+# which measures are missing, and how often?
+places |>
+  distinct(zcta, measureid) |>
+  count(measureid, name = "zctas_with_measure") |>
+  mutate(share = round(zctas_with_measure / n_distinct(places$zcta), 3)) |>
+  arrange(share) |>
+  print(n = Inf)
+```
+
+After I want to evaluate whether ZIP codes with incomplete health data are primarily low-population areas, ensuring that missing values reflect small sample sizes rather than systematic reporting errors.
+
+```{r}
+# are the incomplete ZCTAs the tiny ones?
+places |>
+  group_by(zcta) |>
+  summarise(n_measures = n(), adults = first(totalpop18plus)) |>
+  mutate(group = case_when(n_measures == 40 ~ "40 measures",
+                           n_measures == 33 ~ "33 measures",
+                           n_measures == 5  ~ "5 measures",
+                           TRUE ~ "other")) |>
+  group_by(group) |>
+  summarise(zctas = n(), median_adults = median(adults), total_adults = sum(adults))
+```
+
+I am filtering for 10 key chronic conditions (including diabetes, heart disease, asthma, obesity, and COPD), maps each ZIP code to its primary county based on land area, and calculates an adult-population-weighted county average alongside an overall chronic disease prevalence score (chronic_prev).
+
+```{r}
+#| label: places-county
+chronic_ids <- c("ARTHRITIS", "BPHIGH", "CANCER", "CASTHMA", "CHD",
+                 "COPD", "DEPRESSION", "DIABETES", "OBESITY", "STROKE")
+
+zcta_wide <- places |>
+  filter(measureid %in% chronic_ids) |>
+  select(zcta, totalpop18plus, measureid, data_value) |>
+  pivot_wider(names_from = measureid, values_from = data_value)
+
+# Census 2020 ZCTA-to-county relationship, assign straddling ZCTAs to county with largest land area
+xw <- fread("https://www2.census.gov/geo/docs/maps-data/data/rel2020/zcta520/tab20_zcta520_county20_natl.txt",
+            sep = "|", colClasses = "character") |>
+  as_tibble() |>
+  clean_names() |>
+  filter(geoid_zcta5_20 != "", geoid_county_20 != "") |>
+  mutate(arealand_part = as.numeric(arealand_part)) |>
+  group_by(geoid_zcta5_20) |>
+  slice_max(arealand_part, n = 1, with_ties = FALSE) |>
+  ungroup() |>
+  transmute(zcta = geoid_zcta5_20, fips = geoid_county_20)
+
+# County value = adult-population-weighted average of its ZCTAs
+county_places <- zcta_wide |>
+  inner_join(xw, by = "zcta") |>
+  group_by(fips) |>
+  summarise(
+    n_zcta = n(),
+    across(all_of(chronic_ids), ~ weighted.mean(.x, w = totalpop18plus, na.rm = TRUE)),
+    .groups = "drop"
+  ) |>
+  mutate(chronic_prev = rowMeans(across(all_of(chronic_ids))))
+
+nrow(county_places)
+```
+
+I am performing a sensitivity check to ensure that the 1-to-1 ZIP-to-county assignment does not distort results. By comparing our primary method against a proportional land-area split for ZIP codes that cross county borders, this check confirms that both approaches produce nearly identical county-level health estimates.
+
+```{r}
+#| label: check-crosswalk-bias
+# read the full Census ZCTA-to-county relationship file (without dropping secondary counties)
+xw_full <- fread("https://www2.census.gov/geo/docs/maps-data/data/rel2020/zcta520/tab20_zcta520_county20_natl.txt",
+                 sep = "|", colClasses = "character") |>
+  as_tibble() |>
+  clean_names() |>
+  filter(geoid_zcta5_20 != "", geoid_county_20 != "") |>
+  mutate(arealand_part = as.numeric(arealand_part)) |>
+  group_by(geoid_zcta5_20) |>
+  mutate(
+    n_counties_touched = n(),
+    area_share = arealand_part / sum(arealand_part, na.rm = TRUE)
+  ) |>
+  ungroup()
+
+# check how many ZCTAs straddle multiple counties
+xw_full |>
+  distinct(geoid_zcta5_20, n_counties_touched) |>
+  count(straddles_multiple = n_counties_touched > 1) |>
+  mutate(pct = round(n / sum(n) * 100, 1))
+
+# recompute county chronic_prev using area-weighted proportional splits
+county_places_weighted <- zcta_wide |>
+  inner_join(xw_full, by = c("zcta" = "geoid_zcta5_20")) |>
+  mutate(weighted_adults = totalpop18plus * area_share) |>
+  group_by(fips = geoid_county_20) |>
+  summarise(
+    across(all_of(chronic_ids), ~ weighted.mean(.x, w = weighted_adults, na.rm = TRUE)),
+    .groups = "drop"
+  ) |>
+  mutate(chronic_prev_weighted = rowMeans(across(all_of(chronic_ids))))
+
+# compare 1-to-1 assignment vs. proportional split across matched counties
+bias_check <- county_places |>
+  select(fips, chronic_prev_1to1 = chronic_prev) |>
+  inner_join(county_places_weighted |> select(fips, chronic_prev_weighted), by = "fips") |>
+  mutate(abs_diff = abs(chronic_prev_1to1 - chronic_prev_weighted))
+
+bias_check |>
+  summarise(
+    counties_compared = n(),
+    correlation       = round(cor(chronic_prev_1to1, chronic_prev_weighted), 5),
+    median_abs_diff   = round(median(abs_diff), 3),
+    max_abs_diff      = round(max(abs_diff), 3)
+  )
+```
+
+
+## Step 3. Pulling County Uninsured Rates
+
+In this step, I am retrieving county-level health insurance coverage and civilian population figures from the U.S. Census American Community Survey (ACS 5-Year estimates) to measure the share of uninsured residents in each county.
+
+```{r}
+#| label: acs
+# S2701_C05_001 = percent uninsured (civilian noninstitutionalized population)
+# S2701_C01_001 = total civilian noninstitutionalized population (rate denominator)
+acs <- get_acs(
+  geography = "county",
+  variables = c(unins_pct = "S2701_C05_001", pop = "S2701_C01_001"),
+  year      = 2024,
+  survey    = "acs5",
+  output    = "wide"
+) |>
+  transmute(fips = GEOID, unins_pct = unins_pctE, pop = popE)
+
+nrow(acs)
+```
+
+## Step 4. Join at the county level
+
+After pulling the county uninsured rates, I combined hospital ED visits (AHRF), chronic disease prevalence (CDC PLACES), and uninsured rates (ACS) into a single county-level dataset, tracking sample retention at each merge step. Counties without hospital emergency departments (0 visits) are excluded, ED utilization is standardized as visits per 1,000 residents (ed_rate), and counties are grouped into Low, Mid, and High tiers for both chronic disease and uninsurance before running a 2022-to-2023 consistency check to confirm stable reporting across years.
+
+```{r}
+#| label: join
+
+# track county retention across joins ("attrition table")
+a  <- ahrf |> filter(!is.na(ed_visits))
+b  <- a |> inner_join(county_places, by = "fips")
+c3 <- b |> inner_join(acs, by = "fips")
+
+county <- c3 |>
+  filter(ed_visits > 0, pop > 0) |> # 0 ED visits indicates no hospital ED in county
+  mutate(
+    ed_rate    = ed_visits / pop * 1000,    # 2023 ED visits per 1,000 residents
+    ed_rate_22 = ed_visits_22 / pop * 1000  # 2022 ED visits per 1,000 residents (check)
+  ) |>
+  drop_na(ed_rate, chronic_prev, unins_pct) |>
+  mutate(
+    chronic_grp = factor(ntile(chronic_prev, 3), labels = c("Low", "Mid", "High")),
+    unins_grp   = factor(ntile(unins_pct, 3),    labels = c("Low", "Mid", "High"))
+  )
+
+attrition <- tibble(
+  step     = c("AHRF counties with 2023 ED data", "+ PLACES match", "+ ACS match", "Final (ED > 0, complete)"),
+  counties = c(nrow(a), nrow(b), nrow(c3), nrow(county))
+)
+attrition
+
+county |>
+  filter(!is.na(ed_rate_22), ed_rate_22 > 0) |>
+  summarise(
+    counties_both_yrs = n(),
+    cor_22_23         = round(cor(log10(ed_rate), log10(ed_rate_22)), 4),
+    median_ed_22      = round(median(ed_rate_22), 1),
+    median_ed_23      = round(median(ed_rate), 1)
+  )
+```
+
+
+## Step 5. Summarizing Data Sources & Final Dataset
+
+In this step, I generate a high-level reference table documenting the three core data sources: CDC PLACES, U.S. Census ACS, and HRSA AHRF. It also includes their geographic reporting levels, specific metrics used, and record counts, followed by a quick preview of the final analysis-ready county table.
+
+```{r}
+#| label: data-card
+tibble(
+  source    = c("CDC PLACES ZCTA 2025", "ACS 2024 5-year (S2701)", "HRSA AHRF (2023 ED visits)"),
+  level     = c("ZIP area (rolled up to county)", "County", "County"),
+  used_for  = c("Chronic disease prevalence (10 conditions)", "Uninsured rate, population", "2023 ED visits, region, metro status"),
+  rows_used = c(comma(n_distinct(places$zcta)), comma(nrow(acs)), comma(nrow(ahrf)))
+)
+
+glimpse(county |> select(fips, state, county, region, setting, ed_visits, pop, ed_rate, chronic_prev, unins_pct))
+```
+
+
+## Step 6. Visualizing County ED Visit Distribution
+
+To visualize the County ED Visit distribution, I plan on calculating key national benchmarks for 2023 county ED utilization, showcasing the median, 10th and 90th percentiles, and maximum rate—and plots the full distribution on a logarithmic scale with a dashed reference line highlighting the national county median.
+
+```{r}
+#| label: ed-dist
+#| fig-width: 8.5
+#| fig-height: 5
+
+county_clean <- county |>
+  filter(!is.na(ed_rate), ed_rate > 0)
+
+county_clean |>
+  summarise(
+    n      = n(),
+    median = median(ed_rate),
+    p10    = quantile(ed_rate, 0.1),
+    p90    = quantile(ed_rate, 0.9),
+    max    = max(ed_rate)
+  )
+
+med <- median(county_clean$ed_rate)
+
+ggplot(county_clean, aes(ed_rate)) +
+  geom_histogram(binwidth = 0.08, fill = viridis(1, begin = 0.35), color = "white") +
+  geom_vline(xintercept = med, linetype = "dashed", linewidth = 0.9, color = "grey15") +
+  annotate(
+    "label", x = med, y = Inf,
+    label = paste0("Median: ", round(med), " per 1,000"),
+    hjust = 1.08, vjust = 1.4,
+    fontface = "bold", size = 3.8,
+    fill = "white", label.size = 0.3
+  ) +
+  scale_x_log10(
+    limits = c(20, 10000),                         
+    expand = expansion(mult = c(0.02, 0.06)),      
+    labels = comma,
+    breaks = c(50, 100, 250, 500, 1000, 2500, 10000),
+    guide = guide_axis(check.overlap = TRUE)
+  ) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.14))) +
+  labs(
+    title    = "2023 ED visit rates vary widely across U.S. counties",
+    subtitle = "Log10 scale: each step to the right multiplies the rate; dashed line = national county median",
+    x        = "2023 ED visits per 1,000 residents (log scale)",
+    y        = "Number of counties",
+    caption  = "Sources: HRSA AHRF (2023 visits); ACS 2020-2024 5-yr population."
+  ) +
+  theme_pub()
+```
+
+Across the 2,256 analyzed counties, the national median is 439 ED visits per 1,000 residents, with 80% of counties falling between 192 (10th percentile) and 835 (90th percentile). While most counties cluster tightly around the national median, a small number of regional outlines reach up to 4,498 visits per 1,000, reflecting hospitals that serve large surrounding catchment areas.
+
+## Step 7. Visualizations That Answer The Question
+
+### Where is ED use highest?
+
+```{r}
+#| label: map
+#| fig-width: 10
+#| fig-height: 6.5
+cty_sf <- counties(cb = TRUE, year = 2023, progress_bar = FALSE) |>
+  filter(STATEFP <= "56") |> # exclude overseas territories so U.S. fills the frame
+  shift_geometry() |>
+  left_join(
+    county |>
+      mutate(ed_quint = factor(
+        ntile(ed_rate, 5),
+        labels = c("Lowest 20%", "2nd", "3rd", "4th", "Highest 20%")
+      )),
+    by = c("GEOID" = "fips")
+  ) |>
+  mutate(
+    tooltip_txt = ifelse(
+      is.na(ed_rate),
+      paste0(NAME, ", ", STUSPS, "\nNo ED data / excluded"),
+      paste0(
+        NAME, ", ", STUSPS,
+        "\n2023 ED visits: ", comma(round(ed_rate)), " per 1,000",
+        "\nChronic disease avg: ", round(chronic_prev, 1), "%",
+        "\nUninsured rate: ", round(unins_pct, 1), "%"
+      )
+    )
+  )
+
+p_map <- ggplot(cty_sf) +
+  geom_sf_interactive(
+    aes(fill = ed_quint, tooltip = tooltip_txt, data_id = GEOID),
+    color = "white", linewidth = 0.05
+  ) +
+  scale_fill_viridis_d(
+    option = "magma", direction = -1, na.value = "grey88",
+    name = "2023 ED visits per 1,000"
+  ) +
+  labs(
+    title    = "2023 ED visit rates by U.S. county (hover for details)",
+    subtitle = "Grey = excluded (no ED data, no hospital ED, or no match across datasets)",
+    caption  = "Sources: HRSA AHRF (2023), ACS 2024 5-yr. Visits are counted at the hospital's county."
+  ) +
+  theme_void(base_size = 13) +
+  theme(
+    plot.title          = element_text(face = "bold", size = 15),
+    plot.title.position = "plot",
+    legend.position     = "bottom"
+  )
+
+girafe(
+  ggobj      = p_map,
+  width_svg  = 10,
+  height_svg = 6.5,
+  options    = list(
+    opts_hover(css = "stroke:black;stroke-width:1px;cursor:pointer;"),
+    opts_tooltip(css = "background-color:#1f2937;color:white;padding:8px;border-radius:4px;font-size:12px;")
+  )
+)
+```
+
+County-level emergency department utilization varies substantially across the U.S., with the highest-utilization tier (top 20%, shaded dark purple/black) heavily concentrated across parts of the South, Appalachia, the Midwest, and rural pockets of the West.
+
+### Chronic Disease And Uninsured Rate VS ED Use
+
+```{r}
+#| label: scatter
+#| fig-width: 9
+#| fig-height: 6
+#| fig-cap: "Each dot is a county (log y-axis); size = population; black line = population-weighted trend. Sources: CDC PLACES 2025, ACS 2024 5-yr, HRSA AHRF (2023)."
+
+library(dplyr)
+library(ggplot2)
+library(plotly)
+
+name_col <- "county_name"   # change to your county-name column (see names(county))
+
+scatter_data <- county |>
+  filter(ed_rate > 0, !is.na(chronic_prev), !is.na(unins_pct), !is.na(pop))  # log scale needs > 0
+
+place <- if (name_col %in% names(scatter_data)) scatter_data[[name_col]] else "County"
+
+scatter_data <- scatter_data |>
+  mutate(tip = paste0(
+    "<b>", place, "</b>",
+    "<br>ED visits per 1,000: ", scales::comma(ed_rate, accuracy = 1),
+    "<br>Chronic disease: ", sprintf("%.1f%%", chronic_prev),
+    "<br>Uninsured: ", sprintf("%.1f%%", unins_pct),
+    "<br>Population: ", scales::comma(pop, accuracy = 1)
+  ))
+
+p <- ggplot(scatter_data, aes(chronic_prev, ed_rate)) +
+  geom_point(aes(colour = unins_pct, size = pop, text = tip), alpha = 0.6) +
+  geom_smooth(aes(weight = pop), colour = "black", se = FALSE, linewidth = 1) +
+  scale_y_log10(labels = scales::comma,
+                breaks = c(50, 100, 250, 500, 1000, 2500, 5000)) +
+  coord_cartesian(ylim = c(40, 5000)) +
+  scale_size_area(max_size = 6, guide = "none") +
+  scale_colour_viridis_c(option = "plasma", end = 0.9, name = "% uninsured") +
+  labs(title = "ED use rises modestly with chronic disease, with wide variation",
+       x = "Average prevalence of 10 chronic conditions (%)",
+       y = "ED visits per 1,000 residents, 2023 (log)") +
+  theme_pub() +
+  theme(legend.position = "right")
+
+ggplotly(p, tooltip = "text") |>
+  layout(margin = list(t = 60), hoverlabel = list(align = "left")) |>
+  config(displaylogo = FALSE, scrollZoom = FALSE,
+         toImageButtonOptions = list(format = "png", filename = "ed_scatter", scale = 3))
+```
+
+The population-weighted trend in ED visit rates rises gently as average chronic disease prevalence increases from roughly 13% to 20%, then levels off. Counties vary widely at every prevalence level, so chronic disease alone explains only part of the difference in ED use. This chart shows no clear pattern by uninsured rate, and other factors, which it does not measure, may contribute to the variation.
+
+### Marginal Comparison: Each Factor on Its Own (Tertiles)
+
+```{r}
+#| label: single-factor
+#| fig-width: 9
+#| fig-height: 5
+single <- county |>
+  pivot_longer(c(chronic_grp, unins_grp), names_to = "factor", values_to = "level") |>
+  mutate(factor = case_match(
+    factor,
+    "chronic_grp" ~ "Chronic disease prevalence",
+    "unins_grp"   ~ "Uninsured rate"
+  )) |>
+  group_by(factor, level) |>
+  summarise(counties = n(), median_ed = median(ed_rate), .groups = "drop")
+single
+
+ggplot(single, aes(level, median_ed, fill = level)) +
+  geom_col(width = 0.65, show.legend = FALSE) +
+  geom_text(aes(label = round(median_ed)), vjust = -0.4, fontface = "bold") +
+  facet_wrap(~ factor) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.12))) +
+  scale_fill_viridis_d(option = "viridis", end = 0.85) +
+  labs(
+    title   = "Median 2023 ED visit rate by county tertile",
+    x       = "Tertile (counties split into thirds)",
+    y       = "Median ED visits per 1,000",
+    caption = "Sources: CDC PLACES, ACS, HRSA AHRF (2023)."
+  ) +
+  theme_pub()
+```
+
+Evaluated independently, chronic disease prevalence produces a steeper jump in ED utilization (+78 visits per 1,000 from Low to High) than the uninsured rate (+39 visits per 1,000 from Low to High). Counties in the highest chronic disease tier reach a median of 476 visits per 1,000, compared to 454 for counties in the highest uninsured tier.
+
+### Joint Heatmap (5x5 Quintile Matrix)
+
+```{r}
+#| label: heatmap
+#| fig-width: 9
+#| fig-height: 7
+
+grid_5x5 <- county |>
+  mutate(
+    chronic_q5 = factor(ntile(chronic_prev, 5), labels = c("Q1\n(Lowest)", "Q2", "Q3", "Q4", "Q5\n(Highest)")),
+    unins_q5   = factor(ntile(unins_pct, 5),    labels = c("Q1 (Lowest)", "Q2", "Q3", "Q4", "Q5 (Highest)"))
+  ) |>
+  group_by(chronic_q5, unins_q5) |>
+  summarise(counties = n(), median_ed = median(ed_rate), .groups = "drop")
+
+ggplot(grid_5x5, aes(chronic_q5, unins_q5, fill = median_ed)) +
+  geom_tile(color = "white", linewidth = 1.2) +
+  geom_text(
+    aes(
+      label = paste0(round(median_ed), "\n(n=", counties, ")"),
+      color = median_ed > 475   
+    ),
+    fontface = "bold", size = 3.6, show.legend = FALSE
+  ) +
+  scale_color_manual(values = c("FALSE" = "grey15", "TRUE" = "white")) +
+  scale_fill_distiller(
+    palette   = "YlOrRd",
+    direction = 1,
+    name      = "Median ED visits\nper 1,000",
+    breaks    = c(400, 500, 600),
+    guide     = guide_colorbar(barwidth = 10, barheight = 0.6)
+  ) +
+  coord_equal() +
+  labs(
+    title    = "2023 ED visit rates climb steadily across chronic disease quintiles",
+    subtitle = "Median annual ED visits per 1,000 residents across chronic disease\nand uninsured quintiles (5x5)",
+    x        = "Chronic disease prevalence (quintile)",
+    y        = "Uninsured rate (quintile)",
+    caption  = "Counties split into fifths on each measure. n = counties in cell.\nSources: CDC PLACES, ACS, HRSA AHRF (2023)."
+  ) +
+  theme_pub() +
+  theme(
+    panel.grid   = element_blank(),
+    plot.title.position   = "plot",   
+    plot.caption.position = "plot"
+  )
+  
+
+```
+
+Moving from left to right across chronic disease tiers causes the sharpest jump in color intensity and median ED visit rates, showing that underlying chronic illness burden is a stronger driver of county-level emergency department demand than uninsurance alone. Notably, the highest-utilization pocket sits in the bottom-right corner—counties with high chronic disease prevalence but low uninsurance—where broader insurance coverage likely removes financial barriers to seeking hospital care while regional medical hubs also draw patients from neighboring rural areas.
+
+### Does the pattern hold in metro, micro and rural counties?
+
+```{r}
+#| label: setting
+#| fig-width: 10
+#| fig-height: 5.5
+#| fig-cap: "Vertical bars show the middle 50% of counties. Cells with fewer than 10 counties hidden. Sources: CDC PLACES, ACS, HRSA AHRF (2023)."
+
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(plotly)
+
+# 1. Summarise: median, spread and sample size for every group 
+by_setting <- county |>
+  drop_na(setting, chronic_grp, unins_grp, ed_rate) |>
+  group_by(setting, chronic_grp, unins_grp) |>
+  summarise(
+    counties  = n(),
+    median_ed = median(ed_rate),
+    q25       = unname(quantile(ed_rate, 0.25)),
+    q75       = unname(quantile(ed_rate, 0.75)),
+    .groups   = "drop"
+  ) |>
+  filter(counties >= 10) |>                      # hide unstable small cells
+  mutate(tip = paste0(                           
+    "<b>", setting, "</b>",
+    "<br>Chronic disease: ", chronic_grp,
+    "<br>Uninsured: ", unins_grp,
+    "<br>Median: ", round(median_ed), " ED visits per 1,000",
+    "<br>Middle 50%: ", round(q25), " to ", round(q75),
+    "<br>Counties: ", counties
+  ))
+
+# 2. Hovering one setting highlights it in all three panels 
+shared <- highlight_key(by_setting, ~setting)
+
+dodge  <- position_dodge(width = 0.35)           # stops the ranges overlapping
+colors <- c("Metro" = "#0072B2", "Micro" = "#D55E00",
+            "Rural (non-core)" = "#009E73")      # colour-blind safe
+
+# 3. Lines show the trend; vertical bars show the middle 50% 
+p <- ggplot(shared, aes(chronic_grp, median_ed, colour = setting, group = setting)) +
+  geom_linerange(aes(ymin = q25, ymax = q75), linewidth = 0.6, position = dodge) +
+  geom_line(linewidth = 1.1, position = dodge) +
+  geom_point(aes(text = tip), size = 3, position = dodge) +
+  facet_wrap(~ unins_grp,
+             labeller = labeller(unins_grp = \(x) paste("Uninsured:", x))) +
+  scale_colour_manual(values = colors, name = NULL) +
+  labs(
+    title = "Micro counties rank highest;chronic disease gap is widest at low uninsurance",
+    x     = "Chronic disease prevalence (tertile)",
+    y     = "Median ED visits per 1,000"
+  ) +
+  theme_pub()
+
+
+ggplotly(p, tooltip = "text") |>
+  layout(
+    legend     = list(orientation = "h", x = 0.5, xanchor = "center", y = -0.2),
+    margin     = list(t = 70, b = 90),
+    hoverlabel = list(align = "left")
+  ) |>
+  highlight(on = "plotly_hover", off = "plotly_doubleclick", opacityDim = 0.15,
+            selected = attrs_selected(showlegend = FALSE)) |>
+  config(displaylogo = FALSE,
+         toImageButtonOptions = list(format = "png", filename = "ed_by_setting", scale = 3))
+```
+
+Micropolitan counties have the highest median ED visit rate in all nine groups, peaking at 602 visits per 1,000 where chronic disease prevalence is high and uninsurance is low (32 counties). The chronic disease pattern, however, does not hold evenly. Where uninsurance is low, median rates rise by roughly 100 to 170 visits from the low to the high chronic disease tertile. Where uninsurance is high, metropolitan counties are essentially flat, rural counties rise modestly, and micropolitan counties peak in the middle tertile. The middle 50% ranges are wide and often overlap, so these differences in medians do not reliably predict any individual county's ED use. Because visits are likely counted at the hospital's location, higher micropolitan rates may partly reflect patients traveling from nearby counties, although these data cannot confirm this.
+
+### Individual-Condition Breakdown
+
+```{r}
+#| label: condition-rank
+#| fig-width: 8.5
+#| fig-height: 5
+
+cond_labels <- c(
+  ARTHRITIS = "Arthritis", BPHIGH = "High Blood Pressure", CANCER = "Cancer",
+  CASTHMA = "Asthma", CHD = "Coronary Heart Disease", COPD = "COPD",
+  DEPRESSION = "Depression", DIABETES = "Diabetes", OBESITY = "Obesity",
+  STROKE = "Stroke"
+)
+
+cond_cors <- county |>
+  filter(!is.na(ed_rate), ed_rate > 0) |>   
+  select(ed_rate, all_of(chronic_ids)) |>
+  mutate(log_ed = log10(ed_rate)) |>
+  pivot_longer(all_of(chronic_ids), names_to = "condition", values_to = "prev") |>
+  group_by(condition) |>
+  summarise(
+    r = cor(prev, log_ed, use = "complete.obs"),
+    .groups = "drop"
+  ) |>
+  mutate(label = recode(condition, !!!cond_labels))
+
+ggplot(cond_cors, aes(x = r, y = reorder(label, r), color = r)) +
+  geom_vline(xintercept = 0, color = "grey75", linewidth = 0.6) +
+  geom_segment(aes(x = 0, xend = r, yend = label), linewidth = 1.1) +
+  geom_point(size = 4) +
+  geom_text(
+    aes(
+      label = sprintf("%.2f", r),          
+      hjust = ifelse(r >= 0, -0.35, 1.35)
+    ),
+    fontface = "bold", size = 3.8
+  ) +
+  scale_color_viridis_c(option = "mako", begin = 0.2, end = 0.8, guide = "none") +
+  scale_x_continuous(expand = expansion(mult = c(0.15, 0.15))) +
+  labs(
+    title    = "Chronic conditions correlated with 2023 county ED visit rates",
+    subtitle = "Pearson correlation (r) with log10 ED visits per 1,000 residents across analyzed counties",
+    x        = "Correlation (r) with log ED visit rate",
+    y        = NULL,
+    caption  = "Sources: CDC PLACES 2025, HRSA AHRF (2023), ACS 2024 5-yr."
+  ) +
+  theme_pub()
+```
+
+Among the 10 tracked conditions, respiratory and cardiovascular illnesses show the strongest positive links to county ED utilization, led by Asthma ($r = 0.10$), COPD ($r = 0.08$), Stroke ($r = 0.07$), and Diabetes ($r = 0.07$). By contrast, Cancer ($r = -0.02$) shows virtually no correlation. 
+
+## Step 8. Answer To The Specific Question
+
+
+
+```{r}
+#| include: false
+#Confirms the exact number of unique counties with complete, non-missing data across all three core metrics (ed_rate, chronic_prev, and unins_pct) before calculating final summary benchmarks.
+
+# total rows in the county dataset
+nrow(county)
+
+# unique counties 
+n_distinct(county$fips)   
+
+# counties with non-missing values across all three main variables
+county |>
+  filter(!is.na(ed_rate), !is.na(chronic_prev), !is.na(unins_pct)) |>
+  nrow()
+
+# counties included after excluding zero/non-positive ED rates
+county |>
+  filter(!is.na(ed_rate), ed_rate > 0, !is.na(chronic_prev), !is.na(unins_pct)) |>
+  nrow()
+
+n_counties <- nrow(county)
+
+```
+
+To synthesize these findings and directly answer our specific research question, the summary calculation below compares median 2023 emergency department (ED) visit rates across every combination of chronic disease and uninsured tertiles through contrasting the lowest-burden (Low-Low) counties against the highest-burden (High-High) counties.
+
+```{r}
+#| label: answer
+#| results: hold
+grid_3x3 <- county |>
+  group_by(chronic_grp, unins_grp) |>
+  summarise(counties = n(), median_ed = median(ed_rate), .groups = "drop")
+
+low_low   <- grid_3x3 |> filter(chronic_grp == "Low",  unins_grp == "Low")  |> pull(median_ed)
+high_high <- grid_3x3 |> filter(chronic_grp == "High", unins_grp == "High") |> pull(median_ed)
+
+cat("Median 2023 ED rate, low chronic + low uninsured:", round(low_low), "per 1,000\n")
+cat("Median 2023 ED rate, high chronic + high uninsured:", round(high_high), "per 1,000\n")
+cat("Ratio (High-High / Low-Low):", round(high_high / low_low, 2), "\n")
+```
+
+
+Chronic disease prevalence (`chronic_prev`) is the average percentage of adults (ages 18 and up) in a county who have been diagnosed with each of 10 major chronic conditions tracked by CDC PLACES: arthritis, high blood pressure, cancer (excluding skin cancer), current asthma, coronary heart disease, COPD, depression, diabetes, obesity, and stroke. For example, a county value of 18% means that, across those 10 conditions, the average condition affects 18% of the county's adult population.
+
+A tertile divides all `r scales::comma(nrow(county))` analyzed counties into three equal-sized groups (roughly `r scales::comma(round(nrow(county) / 3))` counties each) ranked from lowest to highest:
+
+- **Low tertile:** The bottom one-third of U.S. counties (lowest chronic disease burden or lowest uninsured rate).
+- **Mid tertile:** The middle one-third of U.S. counties.
+- **High tertile:** The top one-third of U.S. counties (highest chronic disease burden or highest uninsured rate).
+
+Across U.S. counties, emergency department (ED) utilization rises consistently with higher chronic disease prevalence and higher uninsurance, increasing from a median of `r round(low_low)` visits per 1,000 residents in low-chronic-disease, low-uninsurance counties to `r round(high_high)` visits per 1,000 in high-chronic-disease, high-uninsurance counties, a 25% gap (ratio of `r round(high_high / low_low, 2)`). Chronic disease burden is the stronger driver of the two factors: moving from the lowest to highest chronic disease tertile raises median ED use from 398 to 476 per 1,000 (+78), compared with a 415 to 454 per 1,000 (+39) increase across uninsured tertiles. Across the finer 5×5 quintile matrix, the highest overall median (609 per 1,000) appears in counties with the highest chronic disease burden (Q5) paired with the lowest uninsured rates (Q1), suggesting that insurance coverage enables greater hospital and ED utilization among sicker populations. This positive gradient generally holds across metro, micropolitan, and rural counties (with micropolitan hub counties consistently recording the highest per-capita rates across every tier). However, because HRSA AHRF counts ED visits by hospital location rather than patient residence and analyzes aggregated county-level rates, these findings reflect ecological associations rather than individual-level causation and can inflate per-capita rates in regional medical hub counties.
+
+### Key Findings & Takeaways
+
+- **Primary driver:** Underlying chronic illness burden, especially respiratory and cardiometabolic conditions, exerts roughly twice the upward pressure on county ED demand as uninsurance rates alone.
+- **Coverage interaction:** Rather than suppressing ED volume, higher insurance coverage in high-disease counties removes financial barriers to care, creating the highest utilization pocket among insured, high-morbidity communities.
+- **Healthcare takeaway:** Curbing preventable ED visits requires targeted outpatient chronic disease management and stronger primary care capacity around regional micropolitan hospital hubs, rather than insurance expansion alone.
+
+
+## Step 9. Limitations
+
+- **Hospital-location attribution:** HRSA AHRF counts ED visits where the hospital is located rather than where the patient lives, inflating per-capita rates in regional medical hub counties.
+- **Exclusion of counties without an ED:** Counties with zero reported ED visits are excluded from rate calculations because zero visits reflect the absence of a local hospital ED rather than zero resident demand.
+- **Crude prevalence measures:** CDC PLACES ZCTA values are model-based, crude (unadjusted for age) estimates, meaning counties with older populations appear sicker.
+
+
+
+## Bonus: Creating The Master Table To Answer The Overarching Question
+
+To help answer our overarching question, we expanded our county dataset with primary care physician supply and median household income from the County Health Rankings dataset (analytic_data2023, filtered to county-level records). Consolidating all four data sources into a single master table allows us to rank each county's top three chronic conditions and profile the 12 highest-utilization U.S. counties (with populations of at least 10,000) across demographics, income, insurance coverage, and primary care access.
+
+
+```{r}
+#| label: chr-pcp
+#| include: false
+chr_candidates <- c("data/group_project/analytic_data2023.csv",
+                    "data/group_project/analytic_data2023.xlsx")
+chr_file <- chr_candidates[file.exists(chr_candidates)][1]
+stopifnot(!is.na(chr_file), file.exists(chr_file))
+
+chr_raw <- if (str_ends(chr_file, "\\.xlsx$")) {
+  read_excel(chr_file, sheet = 1, col_types = "text")
+} else {
+  read_csv(chr_file, col_types = cols(.default = col_character()), progress = FALSE)
+}
+
+chr_pcp <- chr_raw |>
+  transmute(
+    fips             = str_pad(str_trim(`5-digit FIPS Code`), 5, pad = "0"),
+    chr_county_name  = Name,
+    pcp_raw          = parse_number(`Primary Care Physicians raw value`),
+    median_hh_income = parse_number(`Median Household Income raw value`)
+  ) |>
+  filter(!str_ends(fips, "000"), fips != "00000") |>
+  distinct(fips, .keep_all = TRUE)
+
+nrow(chr_pcp)
+head(chr_pcp, 5)
+```
+
+
+
+### Building & Styling the Master County Table
+
+To create the master county table, I consolidated HRSA AHRF, CDC PLACES, U.S. Census ACS, and County Health Rankings into a single master dataset, ranked each county's top three most prevalent chronic conditions, and generated summary table highlighting the top 12 highest-utilization U.S. counties alongside their demographics, income, insurance coverage, and primary care supply.
+
+
+```{r}
+#| label: master-table
+#| echo: false
+#| out-width: "100%"
+if (!requireNamespace("gt", quietly = TRUE)) install.packages("gt")
+if (!requireNamespace("webshot2", quietly = TRUE)) install.packages("webshot2")
+library(gt)
+
+cond_names <- c(
+  ARTHRITIS = "Arthritis", BPHIGH = "High BP", CANCER = "Cancer",
+  CASTHMA = "Asthma", CHD = "Heart Disease", COPD = "COPD",
+  DEPRESSION = "Depression", DIABETES = "Diabetes", OBESITY = "Obesity",
+  STROKE = "Stroke"
+)
+
+# 1. Identify the top 3 chronic conditions in each county
+county_top_conditions <- county |>
+  select(fips, all_of(chronic_ids)) |>
+  pivot_longer(all_of(chronic_ids), names_to = "cond", values_to = "pct") |>
+  mutate(cond_label = recode(cond, !!!cond_names)) |>
+  group_by(fips) |>
+  slice_max(pct, n = 3, with_ties = FALSE) |>
+  summarise(
+    top_chronic_diseases = paste0(cond_label, " (", round(pct, 1), "%)", collapse = ", "),
+    .groups = "drop"
+  )
+
+# 2. Join chr_pcp and build full master_table
+master_table <- county |>
+  select(-any_of(c("chr_county_name", "pcp_raw", "median_hh_income"))) |>
+  left_join(chr_pcp, by = "fips") |>
+  left_join(county_top_conditions, by = "fips") |>
+  transmute(
+    fips,
+    state,
+    county               = coalesce(chr_county_name, county),
+    popn_23,
+    popn_22,
+    median_hh_income,
+    insured_pct          = round(100 - unins_pct, 1),
+    pcp_raw,
+    ed_visits_2023       = ed_visits,
+    ed_visits_2022       = ed_visits_22,
+    ed_rate              = round(ed_rate, 1),
+    top_chronic_diseases
+  )
+
+# 3. Build styled gt object for the Quarto report (all 12 columns)
+gt_report <- master_table |>
+  filter(popn_23 >= 10000) |>
+  arrange(desc(ed_rate)) |>
+  slice_head(n = 12) |>
+  gt() |>
+  tab_header(
+    title    = md("**Highest-Utilization U.S. Counties: Demographics, Care Supply & ED Rates**"),
+    subtitle = "Top 12 U.S. counties (2023 population >= 10,000) ranked by 2023 ED visits per 1,000 residents"
+  ) |>
+  tab_spanner(label = "Geography", columns = c(fips, state, county)) |>
+  tab_spanner(label = "Population & Income", columns = c(popn_23, popn_22, median_hh_income)) |>
+  tab_spanner(label = "Coverage & Care Supply", columns = c(insured_pct, pcp_raw)) |>
+  tab_spanner(label = "ED Utilization", columns = c(ed_visits_2023, ed_visits_2022, ed_rate)) |>
+  tab_spanner(label = "Disease Burden", columns = top_chronic_diseases) |>
+  cols_label(
+    fips                 = "FIPS",
+    state                = "State",
+    county               = "County",
+    popn_23              = "2023 Pop.",
+    popn_22              = "2022 Pop.",
+    median_hh_income     = "Median Income",
+    insured_pct          = "Insured (%)",
+    pcp_raw              = "PCP Ratio (Raw)",
+    ed_visits_2023       = "2023 Visits",
+    ed_visits_2022       = "2022 Visits",
+    ed_rate              = "2023 Rate (/1,000)",
+    top_chronic_diseases = "Top 3 Chronic Conditions"
+  ) |>
+  fmt_number(columns = c(popn_23, popn_22, ed_visits_2023, ed_visits_2022), decimals = 0) |>
+  fmt_currency(columns = median_hh_income, decimals = 0) |>
+  fmt_number(columns = c(insured_pct, ed_rate), decimals = 1) |>
+  fmt_number(columns = pcp_raw, decimals = 4) |>
+  cols_align(align = "left", columns = c(fips, state, county, top_chronic_diseases)) |>
+  cols_align(
+    align   = "right",
+    columns = c(popn_23, popn_22, median_hh_income, insured_pct, pcp_raw, ed_visits_2023, ed_visits_2022, ed_rate)
+  ) |>
+  # Highlight ranking metric with a clean sequential gradient
+  data_color(
+    columns = ed_rate,
+    palette = c("#FEF0D9", "#FDCC8A", "#FC8D59", "#D7301F")
+  ) |>
+  # Emphasize county name and ED rate text
+  tab_style(
+    style     = cell_text(weight = "bold", color = "#0F172A"),
+    locations = cells_body(columns = c(county, ed_rate))
+  ) |>
+  # Subtle fill and borders on spanners and column headers
+  tab_style(
+    style     = list(cell_fill(color = "#F1F5F9"), cell_text(weight = "bold", color = "#1E293B")),
+    locations = cells_column_spanners()
+  ) |>
+  tab_style(
+    style     = list(cell_fill(color = "#F8FAFC"), cell_text(weight = "bold", color = "#334155")),
+    locations = cells_column_labels()
+  ) |>
+  opt_row_striping() |>
+  tab_source_note(
+    source_note = md("**Sources:** HRSA AHRF (2023 ED visits), County Health Rankings (PCPs & income), ACS 5-yr (2024 population & coverage), CDC PLACES (2025 chronic disease).")
+  ) |>
+  cols_width(
+    fips                 ~ px(65),
+    state                ~ px(55),
+    county               ~ px(165),
+    popn_23              ~ px(90),
+    popn_22              ~ px(90),
+    median_hh_income     ~ px(110),
+    insured_pct          ~ px(85),
+    pcp_raw              ~ px(115),
+    ed_visits_2023       ~ px(100),
+    ed_visits_2022       ~ px(100),
+    ed_rate              ~ px(115),
+    top_chronic_diseases ~ px(310)
+  ) |>
+  tab_options(
+    table.width                       = px(1400),
+    table.font.size                   = px(12.5),
+    heading.align                     = "left",
+    heading.title.font.size           = px(16),
+    heading.subtitle.font.size        = px(12.5),
+    heading.border.bottom.color       = "#CBD5E1",
+    column_labels.border.bottom.color = "#94A3B8",
+    table_body.hlines.color           = "#E2E8F0",
+    data_row.padding                  = px(6),
+    source_notes.font.size            = px(11),
+    container.overflow.x              = "auto"
+  )
+
+# Display full table in Quarto HTML report
+gt_report
+
+```
+
+*What stands out:* The highest-utilization counties are concentrated in smaller regional hub communities, such as Gallia, Clinton, Washington, and Ross counties in Ohio, along with Otsego and Broome counties in New York. Despite relatively high insurance coverage (86.9% to 96.6% insured), these counties pair modest median household incomes ($41,985 to $62,999) with sparse primary care physician ratios (roughly 6 to 13 PCPs per 10,000 residents), illustrating how limited local primary care supply and regional hospital catchment areas drive heavy per-capita ED reliance.
+
+
+```{r}
+#| include: false
+# export a slide-optimized PNG of the master table (hides 2022 comparison columns & FIPS so text stays large on 16:9 slides)
+gt_slide <- gt_report |>
+  cols_hide(columns = c(fips, popn_22, ed_visits_2022)) |>
+  tab_options(
+    table.width     = px(1120),
+    table.font.size = px(13.5),
+    data_row.padding = px(7)
+  )
+
+gtsave(gt_slide, filename = "slide_master_table.png", vwidth = 1160, expand = 15)
+```
+
+
+```{r}
+#| label: word-count
+#| echo: false
+
+library(stringi)
+
+qmd_text <- readLines(knitr::current_input(), warn = FALSE)
+
+in_yaml <- cumsum(qmd_text == "---") == 1
+in_code <- cumsum(grepl("^```", qmd_text)) %% 2 == 1
+prose <- qmd_text[!in_yaml & !in_code & !grepl("^```", qmd_text)]
+
+word_total <- sum(stri_count_words(prose))
+
+```
+
+*Report Word Count: `r scales::comma(word_total)` words*
