@@ -1,0 +1,239 @@
+---
+title: "Emergency Room Utilization"
+author:
+  - "Emergency Care Bears"
+  - "Ashley Gomez"
+  - "Naaz Parvaz"
+  - "Shedekatul Apsora"
+format:
+  html:
+    toc: true
+    code-fold: true
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+---
+
+## Executive Summary
+
+Our findings suggest that the differences in emergency room utilization across the United States cannot be explained by a single factor. Counties with greater economic hardship generally had higher ER utilization, while differences in age composition, chronic health conditions, and insurance coverage revealed additional patterns. These findings highlight the importance of looking at multiple factors together to better understand the healthcare needs of different communities. However, limitations in the available data leave room for further research.
+
+
+## Background and Motivation
+
+It is a well known fact that emergency room utilization varies in every facility and region due to several factors. In this project, we want to explore the factors that influence visits to the emergency department (ED) whether it is socioeconomic, geographic, or demographic reasons behind the differences.
+
+
+
+## Overarching Question
+
+**What factors explain differences in emergency room utilization across the United States?**
+
+
+## Prior Art
+
+Prior research has examined emergency department (ED) utilization through socioeconomic, clinical, and geographic perspectives. The U.S. Census Bureau (2022) found that lower-income households in Utah had more preventable ED visits between 2013 and 2017, highlighting the influence of socioeconomic disadvantage.
+
+Miller-Matero et al. (2018) investigated predictors of ED utilization within a primary care context, while Lee et al. (2016) examined geographic variations in ED use and their associations with insurance coverage in New York State between 2008 and 2012.
+
+Building on these studies, the present analysis expands the geographic scope nationally using recent county-level public data. It integrates healthcare utilization, physician supply, and community health indicators to examine the relationship between primary care availability and ED utilization while accounting for broader socioeconomic and contextual factors.
+
+
+## Public Data Sources
+
+1. **CDC PLACES– ZCTA Data**: 
+
+This 2025 dataset converts CDC survey data into 40 ZIP-code-level health measures (584,000+ rows with no duplicates or missing values, built-in confidence intervals). There are five measures from 2022, while the rest are from 2023, and all rates are crude rather than age-adjusted, making older communities appear less healthy. It covers chronic disease, preventive care, and social needs, but lacks ER visit, income, and hospital capacity data.
+
+
+2. **CMS– Timely & Effective Care**:
+
+The CMS Medicare Geographic Variation dataset provides standardized healthcare utilization measures at the national, state, and county levels. This study used selected county-level physician and Medicare utilization measures for 2023. The original dataset contained 3,197 county records and 246 variables. After geographic cleaning, 3,146 records remained, with 99.90% completeness for the ED utilization measure. Standardized FIPS codes supported reproducible data cleaning and integration with County Health Rankings data.
+
+3. **HRSA – Area Health Resources Files**:
+
+The Area Health Resource Files provide U.S. county-level data. We focused on household income, poverty, hospital ER visits, population, and age composition for 2022–2023. The original dataset contained 3,235 rows and 4,352 columns. We found some missing values but no duplicate county IDs. Of the 799 counties reporting zero ER visits, 790 had no hospitals within their borders. Residents may seek care outside their county, which limits comparisons of ER utilization across counties. 
+
+## Specific Questions
+
+### Q1 SOCIOECONOMIC:
+
+*[How do County income and poverty levels relate  to emergency room utilization across the U.S counties in 2022-2023 , and does the pattern differ based on age composition? –Ashley Gomez](https://ashliz1.github.io/STA9750-2026-FALL/individual_report.html?utm_source){target="_blank"}*
+
+The goal of this specific question was to better understand how income and poverty level relate to ER utilization and whether age composition also plays a role. To better understand each county's economic situation, income and poverty were combined to create three socioeconomic groups: more advantaged, mixed, and more disadvantaged.
+
+![Distribution of ER Utilization by Socioeconomic Profile (2023)](docs\summary_report_files\distribution_of_er_utilization_by_socioeconomic_profile.png){#fig-er-dist width="100%"}
+
+Looking at the box plot, counties with lower incomes and higher poverty rates generally had higher median ER utilization. In 2023, disadvantaged counties had around 382 ER visits per 1,000 residents, compared to 321 in advantaged counties. A similar pattern was found in 2022. 
+
+![ER Utilization by Socioeconomic Profile and Age Composition (2023)](docs\summary_report_files\er_utilization_by_socioeconomic_profile_and_age_composition.png){#fig-er-age width="100%"}
+
+The grouped bar chart explored whether this pattern differs based on the percentage of resistance among those aged 65 and older. An unexpected finding was that disadvantaged counties with a smaller percentage of older residents had the highest median ER utilization in both years. In 2023, these countries had around 436 visits per 1,000 residents, compared to 331 in counties with a larger percentage of older residents. Meanwhile, there was very little difference in advantage among counties. 
+
+The main takeaway is that income, poverty, and age composition help explain differences in ER utilization, but they do not explain everything. Other factors affecting a community’s health and access to healthcare also need to be considered.  
+
+
+
+### Q2 GEOGRAPHIC:
+
+*[How Is the Availability of Physicians Associated With Emergency Department Utilization Across U.S. Counties? –Naaz Parvaz](https://naazparvaz.github.io/STA9750-2026-FALL/individual_report.html){target="_blank"}*
+
+To explore this question, we combined data from County Health Rankings and the Centers for Medicare & Medicaid Services (CMS), examining nearly 3,000 U.S. counties. We focused on the availability of primary care physicians and the number of emergency department (ED) visits among Original Medicare beneficiaries.
+
+The initial analysis revealed a negative relationship: counties with more primary care physicians per 100,000 residents generally had fewer ED visits. However, this relationship was relatively weak, with a correlation of −0.15. This suggests that physician availability is associated with ED utilization, but does not explain the differences between counties on its own.
+
+
+```{=html}
+<div style="width: 100%; overflow: hidden;">
+  <iframe 
+  src="https://naazparvaz.github.io/STA9750-2026-FALL/individual_visuals/pcp_ed_relationship.html"
+  width="100%"
+  height="650"
+  style="border:none;">
+  </iframe>
+</div>
+```
+
+
+We then developed four regression models, and gradually introduced additional factors, including geographic characteristics, socioeconomic conditions, and Medicare beneficiary demographics. The negative association between primary care physician availability and ED utilization remained even after accounting for these factors.
+
+```{=html}
+<div style="width: 100%; overflow: hidden;">
+  <iframe
+  src="https://naazparvaz.github.io/STA9750-2026-FALL/individual_visuals/pcp_coefficient_chart.html"
+  width="100%"
+  height="550"
+  style="border:none;">
+  </iframe>
+</div>
+```
+
+In the fully adjusted model, every additional 10 primary care physicians per 100,000 residents was associated with approximately four fewer ED visits per 1,000 Original Medicare beneficiaries. Use the slider below to explore the estimated rate difference!
+
+```{=html}
+<div style="width: 100%; overflow: hidden;">
+  <iframe
+  src="https://naazparvaz.github.io/STA9750-2026-FALL/individual_visuals/interactive_scenario.html"
+  width="100%"
+  height="350"
+  style="border:none;">
+  </iframe>
+</div>
+```
+
+Importantly, primary care availability alone explained only a small share of the differences in ED utilization across counties. Including socioeconomic and demographic factors substantially improved the model’s explanatory power.
+
+Overall, the findings suggest that greater primary care availability is associated with lower ED utilization, but it is only one part of a broader picture. The community’s socioeconomic conditions and demographic characteristics also matter. Because this study examines associations rather than cause and effect, the results do not establish that solely increasing physician availability would directly reduce ED visits.
+
+
+### Q3 DEMOGRAPHIC:
+
+*[How did 2023 county ED visit rates vary by chronic disease prevalence and insurance coverage across the U.S.? —Shedekatul Apsora](https://sl-sora.github.io/STA9750-2026-FALL/individual_report.html){target="_blank"}*
+
+```{=html}
+<div style="width: 100%; overflow: hidden;">
+  <iframe src="ed_map.html"
+          style="width: 1050px; height: 700px; border: none; transform: scale(0.72); transform-origin: top left; margin-bottom: -190px;"
+          scrolling="no">
+  </iframe>
+</div>
+```
+
+
+We analyzed 2023 emergency room visit rates across **2,256 U.S. counties** to see how chronic illness and health insurance coverage affect hospital demand.
+
+![Median 2023 ED visit rate by county tertile](docs\summary_report_files\median_2023_ed_visit_rate_by_county_tertile.png){#fig-er-dist width="100%"}
+
+- **Both factors increase ER visits:** Moving from the healthiest, best-insured counties (`Low-Low`) to the sickest, most uninsured counties (`High-High`) raises median ER visits by **25%** (or **1.25×** higher).
+- **Chronic illness is the bigger driver:** When we split counties into three equal groups (tertiles), moving from the healthiest third to the sickest third adds **78 ER visits per 1,000 residents** (rising from **398 to 476**). Moving from the lowest to highest uninsured group adds only **39 visits per 1,000** (**415 to 454**), which is half the impact of chronic illness.
+
+![2023 ED visit rates climb steadily across chronic disease quintiles](docs\summary_report_files\joint_heatmap.png){#fig-er-dist width="100%"}
+
+- **Insurance helps sick patients access care:** When we split counties into five groups (quintiles), the highest ER rate (**609 visits per 1,000**) appears in counties with the worst chronic illness (Q5) and the best insurance coverage (Q1). This shows that having insurance removes financial barriers so sick residents can actually go to the hospital.
+
+```{=html}
+<div style="width: 100%; overflow: hidden;">
+  <iframe src="ed_by_setting.html"
+          style="width: 1050px; height: 700px; border: none; transform: scale(0.72); transform-origin: top left; margin-bottom: -190px;"
+          scrolling="no">
+  </iframe>
+</div>
+```
+
+- **Small regional hub cities see the highest rates:** Across urban and rural areas, **micropolitan counties** consistently have the highest ER visit rates per person, largely because their hospitals serve patients traveling in from nearby rural towns.
+
+
+
+## Limitations
+
+**HOSPITAL-LOCATION DATA**: HRSA AHRF counts ED visits where the hospital is located rather than where the patient lives, inflating per-capita rates in regional medical hub counties.
+
+**ACCOUNTING FOR OTHER FACTORS**: Other regional, socioeconomic and healthcare factors may influence results.
+
+**GEOGRAPHIC LIMITATIONS**: County-level averages may not reflect individual patient behavior.
+
+**DIFFERENT TIME PERIODS**: Some of our datasets cover different years or have missing timeframes, which is limiting our ability to compare ER use with community characteristics during the same time period.
+
+
+## Overarching Question Answer
+
+**Overarching Question:** *what factors explain differences in emergency room utilization across the United States?*
+
+![Master Join Table](slide_master_table.png){#fig-er-dist width="100%"}
+
+Our findings suggest that emergency department (ED) utilization varies across U.S. counties due to a combination of socioeconomic conditions, chronic disease burden, insurance coverage, and access to primary care.
+
+The socioeconomic analysis found that counties with lower incomes and higher poverty rates generally had higher ED utilization. However, this pattern varied by age composition, suggesting that income and poverty alone cannot explain why communities rely more heavily on emergency care.
+
+The demographic analysis highlighted chronic disease prevalence as another important factor. Counties with higher levels of chronic illness generally experienced more ED visits, with the highest rates observed in counties combining high chronic disease burden with stronger insurance coverage. This suggests that both healthcare needs and the ability to access hospital services influence utilization.
+
+The geographic analysis added another dimension: counties with greater primary care physician availability tended to have lower ED utilization. This negative association persisted after accounting for socioeconomic, geographic, and demographic factors. However, physician availability alone explained relatively little of the variation, while including additional community characteristics substantially improved the model.
+
+Overall, no single factor fully explains differences in ED utilization. Instead, healthcare demand reflects the interaction of communities’ economic circumstances, health needs, insurance coverage, and access to primary care. Understanding these overlapping factors can help identify communities that may benefit from better access to preventive and primary care services.
+
+
+
+## Conclusion - Potential Next Steps
+
+1. *Potential Future Work:* We would explore how out-of-pocket costs may influence a patient's decision to visit the ER rather than seek care at these facilities. However, a potential limitation would be finding reliable data on urgent care utilization and accessing patient-level information while following HIPAA privacy requirements.
+
+2. *What would you do with more time?:* We would expand our research beyond income and poverty to include other social determinants of health, such as access to food, housing and transportation. We would like to better understand how these everyday challenges may affect a person's health and their ability to access healthcare.
+
+3. *What additional data source would you like to access?:* In-depth data into emergency department visits into more states. Since some of our datasets have an year limitations where they have data from varying years, it would be great to have datasets that has substantial aggregate data over the course of recent years. 
+
+## Appendix: Prior Research
+
+- [Research 1: Who Makes More Preventable Visits to the ER? by Census Bureau (2022)](https://www.census.gov/library/stories/2022/01/who-makes-more-preventable-visits-to-emergency-rooms.html)
+- [Research 2: Identifying Predictors of Emergency Room Utilization in Primary Care by Miller-Matero et al. (2018)](https://link.springer.com/article/10.1007/s11606-018-4529-0#Bib1)
+- [Research 3: Geographic variation in the demand for emergency care: A local population-level analysis by Lee et al. (2016)](https://pubmed.ncbi.nlm.nih.gov/27343158/)
+
+## Appendix: Data Sources
+
+- [Database 1: CDC PLACES - ZCTA Data](https://data.cdc.gov/500-Cities-Places/PLACES-Local-Data-for-Better-Health-ZCTA-Data-2025/qnzd-25i4/about_data)
+- [Database 2: U.S. Census ACS - 2024 5-yr Estimates](https://data.census.gov/table/ACSST5Y2024.S2701)
+- [Database 3: HRSA - Area Health Resources Files, County Level, Release](https://data.hrsa.gov/topics/health-workforce/nchwa/ahrf)
+- [Database 4: CMS - Medicare Geographic Variation - by National, State & County](https://data.cms.gov/summary-statistics-on-use-and-payments/medicare-geographic-variation-by-national-state-county/data)
+
+
+```{r}
+#| label: word-count
+#| echo: false
+
+library(stringi)
+
+qmd_text <- readLines(knitr::current_input(), warn = FALSE)
+
+# Cut off everything starting at the first Appendix heading
+app_line <- grep("^#+\\s*Appendix", qmd_text, ignore.case = TRUE)
+if (length(app_line) > 0) qmd_text <- qmd_text[seq_len(app_line[1] - 1)]
+
+# Remove YAML header and code chunks so only report prose is counted
+in_yaml <- cumsum(qmd_text == "---") == 1
+in_code <- cumsum(grepl("^```", qmd_text)) %% 2 == 1
+prose <- qmd_text[!in_yaml & !in_code & !grepl("^```", qmd_text)]
+
+word_total <- sum(stri_count_words(prose))
+```
+
+*Report Word Count: `r scales::comma(word_total)` words*
