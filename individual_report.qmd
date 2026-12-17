@@ -491,15 +491,17 @@ p_map <- ggplot(cty_sf) +
     legend.position     = "bottom"
   )
 
-girafe(
-  ggobj      = p_map,
-  width_svg  = 10,
+my_map <- girafe(
+  ggobj = p_map,
+  width_svg = 10,
   height_svg = 6.5,
-  options    = list(
+  options = list(
     opts_hover(css = "stroke:black;stroke-width:1px;cursor:pointer;"),
     opts_tooltip(css = "background-color:#1f2937;color:white;padding:8px;border-radius:4px;font-size:12px;")
   )
 )
+
+my_map
 ```
 
 County-level emergency department utilization varies substantially across the U.S., with the highest-utilization tier (top 20%, shaded dark purple/black) heavily concentrated across parts of the South, Appalachia, the Midwest, and rural pockets of the West.
