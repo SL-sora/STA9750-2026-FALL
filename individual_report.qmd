@@ -692,7 +692,7 @@ p <- ggplot(shared, aes(chronic_grp, median_ed, colour = setting, group = settin
              labeller = labeller(unins_grp = \(x) paste("Uninsured:", x))) +
   scale_colour_manual(values = colors, name = NULL) +
   labs(
-    title = "Micro counties rank highest;chronic disease gap is widest at low uninsurance",
+    title = "Chronic disease gap is widest at low uninsurance",
     x     = "Chronic disease prevalence (tertile)",
     y     = "Median ED visits per 1,000"
   ) +
