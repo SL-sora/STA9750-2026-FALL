@@ -84,43 +84,26 @@ To explore this question, we combined data from County Health Rankings and the C
 The initial analysis revealed a negative relationship: counties with more primary care physicians per 100,000 residents generally had fewer ED visits. However, this relationship was relatively weak, with a correlation of −0.15. This suggests that physician availability is associated with ED utilization, but does not explain the differences between counties on its own.
 
 
-```{=html}
-<div style="width: 100%; overflow: hidden;">
-  <iframe 
-  src="https://naazparvaz.github.io/STA9750-2026-FALL/individual_visuals/pcp_ed_relationship.html"
-  width="100%"
-  height="650"
-  style="border:none;">
-  </iframe>
-</div>
-```
+![Does Greater Primary Care Availability Correspond to Lower ED Utilization?](docs\summary_report_files\does_greater_primary_care_availability.png){#fig-er-age width="100%"}
 
 
 We then developed four regression models, and gradually introduced additional factors, including geographic characteristics, socioeconomic conditions, and Medicare beneficiary demographics. The negative association between primary care physician availability and ED utilization remained even after accounting for these factors.
 
-```{=html}
-<div style="width: 100%; overflow: hidden;">
-  <iframe
-  src="https://naazparvaz.github.io/STA9750-2026-FALL/individual_visuals/pcp_coefficient_chart.html"
-  width="100%"
-  height="550"
-  style="border:none;">
-  </iframe>
-</div>
-```
+![Does the Primary Care Association Persist After Adjustment](docs\summary_report_files\does_the_primary_care_association.png){#fig-er-age width="100%"}
 
 In the fully adjusted model, every additional 10 primary care physicians per 100,000 residents was associated with approximately four fewer ED visits per 1,000 Original Medicare beneficiaries. Use the slider below to explore the estimated rate difference!
 
 ```{=html}
 <div style="width: 100%; overflow: hidden;">
-  <iframe
+  <iframe 
   src="https://naazparvaz.github.io/STA9750-2026-FALL/individual_visuals/interactive_scenario.html"
   width="100%"
-  height="350"
+  height="300"
   style="border:none;">
   </iframe>
 </div>
 ```
+
 
 Importantly, primary care availability alone explained only a small share of the differences in ED utilization across counties. Including socioeconomic and demographic factors substantially improved the model’s explanatory power.
 
@@ -237,3 +220,9 @@ word_total <- sum(stri_count_words(prose))
 ```
 
 *Report Word Count: `r scales::comma(word_total)` words*
+
+::: {.callout-note title="AI Usage Statement" collapse="true"}
+
+Claude was used to help write some of the code in this project, but all non-code text was written without the use of any Generative AI tools. 
+
+:::

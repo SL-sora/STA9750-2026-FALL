@@ -1051,3 +1051,9 @@ word_total <- sum(stri_count_words(prose))
 ```
 
 *Report Word Count: `r scales::comma(word_total)` words*
+
+::: {.callout-note title="AI Usage Statement" collapse="true"}
+
+Claude was used to help write some of the code in this project, but all non-code text was written without the use of any Generative AI tools. 
+
+:::
